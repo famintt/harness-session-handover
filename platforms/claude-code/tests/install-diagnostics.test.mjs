@@ -5,11 +5,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
-import { installHandoffAlias } from '../bin/install-handoff.mjs'
+import { createHash } from 'node:crypto'
+import { installHandoffAlias as manageHandoffCommand } from '../bin/install-handoff.mjs'
 import { analyzeModelConfig, diagnoseModelConfig } from '../shared/model-diagnostics.mjs'
 import { supportsSessionName } from '../shared/claude-options.mjs'
 
 const pluginRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+const installHandoffAlias = options => manageHandoffCommand({ action: 'install', ...options })
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-install-'))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
@@ -25,7 +27,11 @@ test('short alias installs without CLI or settings changes and repeated installa
   const text = fs.readFileSync(result.path, 'utf8')
   assert.match(text, /\$ARGUMENTS/)
   assert.match(text, /\$\{CLAUDE_SESSION_ID\}/)
-  assert.ok(text.includes(path.join(pluginRoot, 'skills/handoff/SKILL.md').replaceAll('\\', '/')))
+  const skill = fs.readFileSync(path.join(pluginRoot, 'skills/handoff-legacy/SKILL.md'), 'utf8').replaceAll('\r\n', '\n')
+  const workflow = skill.slice(skill.indexOf('# Harness session handover')).trim()
+  assert.ok(text.endsWith(workflow + '\n'), 'The complete maintained workflow must be available without a separate file read')
+  assert.doesNotMatch(text, /Read the handoff workflow at|^name: handoff-legacy$|^allowed-tools:/m)
+  assert.ok(text.includes(JSON.stringify(pluginRoot.replaceAll('\\', '/'))))
   assert.equal(installHandoffAlias({ claudeHome: home }).status, 'unchanged')
   assert.equal(fs.readFileSync(path.join(home, 'settings.json'), 'utf8'), settings)
 })
@@ -51,8 +57,8 @@ test('owned alias moves to a new plugin installation and uninstalls only its own
   const { root, home } = fixture(t)
   installHandoffAlias({ claudeHome: home })
   const other = path.join(root, 'plugin with spaces')
-  fs.mkdirSync(path.join(other, 'skills', 'handoff'), { recursive: true })
-  fs.writeFileSync(path.join(other, 'skills', 'handoff', 'SKILL.md'), 'updated skill')
+  fs.mkdirSync(path.join(other, 'skills', 'handoff-legacy'), { recursive: true })
+  fs.writeFileSync(path.join(other, 'skills', 'handoff-legacy', 'SKILL.md'), 'updated skill')
   const result = installHandoffAlias({ claudeHome: home, pluginRoot: other })
   assert.equal(result.status, 'updated')
   assert.ok(fs.readFileSync(result.path, 'utf8').includes(other.replaceAll('\\', '/')))
@@ -60,6 +66,49 @@ test('owned alias moves to a new plugin installation and uninstalls only its own
   assert.equal(installHandoffAlias({ claudeHome: home, action: 'uninstall' }).status, 'removed')
   assert.equal(fs.existsSync(result.path), false)
   assert.equal(fs.readFileSync(path.join(home, 'commands', 'other.md'), 'utf8'), 'preserve')
+})
+
+test('owned pointer aliases upgrade to an embedded workflow and refresh when that workflow changes', t => {
+  const { root, home } = fixture(t)
+  const plugin = path.join(root, 'plugin'), skillFile = path.join(plugin, 'skills', 'handoff-legacy', 'SKILL.md')
+  fs.mkdirSync(path.dirname(skillFile), { recursive: true })
+  fs.writeFileSync(skillFile, '\uFEFF---\r\nname: handoff-legacy\r\ndescription: Metadata must not enter the command body\r\n---\r\n\r\n# Workflow revision one\r\nPreserve source permissions and save before opening the target.\r\n')
+  const commands = path.join(home, 'commands'), file = path.join(commands, 'handoff.md')
+  fs.mkdirSync(commands, { recursive: true })
+  const previous = '<!-- harness-session-handover:/handoff:v1 -->\nRead the handoff workflow at "old-location/SKILL.md".\n'
+  fs.writeFileSync(file, previous)
+  const manifest = path.join(commands, '.harness-session-handover-handoff.json')
+  fs.writeFileSync(manifest, JSON.stringify({ owner: 'harness-session-handover:/handoff:v1', version: '1.4.0', pluginRoot: plugin, sha256: createHash('sha256').update(previous).digest('hex') }))
+  assert.equal(installHandoffAlias({ claudeHome: home, pluginRoot: plugin }).status, 'updated')
+  const first = fs.readFileSync(file, 'utf8')
+  assert.ok(first.endsWith('# Workflow revision one\nPreserve source permissions and save before opening the target.\n'))
+  assert.doesNotMatch(first, /old-location|Metadata must not enter|^name: handoff-legacy$/m)
+  fs.writeFileSync(skillFile, '---\nname: handoff-legacy\n---\n# Workflow revision two\nUse the latest workflow.\n')
+  assert.equal(installHandoffAlias({ claudeHome: home, pluginRoot: plugin }).status, 'updated')
+  const next = fs.readFileSync(file, 'utf8')
+  assert.ok(next.endsWith('# Workflow revision two\nUse the latest workflow.\n'))
+  assert.doesNotMatch(next, /revision one/)
+  assert.equal(JSON.parse(fs.readFileSync(manifest, 'utf8')).sha256, createHash('sha256').update(next).digest('hex'))
+  assert.equal(installHandoffAlias({ claudeHome: home, pluginRoot: plugin }).status, 'unchanged')
+  fs.appendFileSync(file, '\nUser-edited workflow')
+  fs.writeFileSync(skillFile, '# Workflow revision three\n')
+  const edited = fs.readFileSync(file, 'utf8')
+  assert.equal(installHandoffAlias({ claudeHome: home, pluginRoot: plugin }).status, 'conflict')
+  assert.equal(fs.readFileSync(file, 'utf8'), edited)
+})
+
+test('an empty or incomplete workflow cannot replace an existing managed command', t => {
+  const { root, home } = fixture(t)
+  const plugin = path.join(root, 'plugin'), skillFile = path.join(plugin, 'skills', 'handoff-legacy', 'SKILL.md')
+  fs.mkdirSync(path.dirname(skillFile), { recursive: true })
+  fs.writeFileSync(skillFile, '# Complete workflow\nSave progress.\n')
+  const { path: command } = installHandoffAlias({ claudeHome: home, pluginRoot: plugin })
+  const saved = fs.readFileSync(command, 'utf8')
+  for (const invalid of ['---\nname: handoff-legacy\n', '---\nname: handoff-legacy\n---\n']) {
+    fs.writeFileSync(skillFile, invalid)
+    assert.throws(() => installHandoffAlias({ claudeHome: home, pluginRoot: plugin }), /frontmatter is incomplete|has no workflow/)
+    assert.equal(fs.readFileSync(command, 'utf8'), saved)
+  }
 })
 test('interrupted ownership metadata and linked command directories are not overwritten', t => {
   const { root, home } = fixture(t)
@@ -81,20 +130,21 @@ test('CLI alias installation supports Unicode and spaces through CLAUDE_CONFIG_D
   const { root } = fixture(t)
   const home = path.join(root, 'Claude 配置 with spaces'), movedPlugin = path.join(root, '交接插件 with spaces')
   fs.mkdirSync(path.join(movedPlugin, 'bin'), { recursive: true })
-  fs.mkdirSync(path.join(movedPlugin, 'skills', 'handoff'), { recursive: true })
-  fs.writeFileSync(path.join(movedPlugin, 'skills', 'handoff', 'SKILL.md'), 'handoff skill')
+  fs.mkdirSync(path.join(movedPlugin, 'skills', 'handoff-legacy'), { recursive: true })
+  fs.writeFileSync(path.join(movedPlugin, 'skills', 'handoff-legacy', 'SKILL.md'), 'handoff skill')
   const installer = path.join(movedPlugin, 'bin', 'install-handoff.mjs')
   fs.copyFileSync(path.join(pluginRoot, 'bin', 'install-handoff.mjs'), installer)
   const run = (...args) => JSON.parse(execFileSync(process.execPath, [installer, ...args], { cwd: root, env: { ...process.env, CLAUDE_CONFIG_DIR: home }, encoding: 'utf8', shell: false }))
-  const installed = run()
+  const installed = run('--legacy-alias')
   assert.equal(installed.status, 'installed')
   assert.equal(installed.path, path.join(home, 'commands', 'handoff.md'))
   const command = fs.readFileSync(installed.path, 'utf8')
-  assert.ok(command.includes(JSON.stringify(path.join(fs.realpathSync(movedPlugin), 'skills', 'handoff', 'SKILL.md').replaceAll('\\', '/'))))
+  assert.ok(command.includes(JSON.stringify(fs.realpathSync(movedPlugin).replaceAll('\\', '/'))))
+  assert.ok(command.endsWith('handoff skill\n'))
   assert.match(command, /\$ARGUMENTS/)
-  assert.equal(run().status, 'unchanged')
+  assert.equal(run('--legacy-alias').status, 'unchanged')
   // Checking/removing the owned alias remains possible if the referenced skill was removed.
-  fs.unlinkSync(path.join(movedPlugin, 'skills', 'handoff', 'SKILL.md'))
+  fs.unlinkSync(path.join(movedPlugin, 'skills', 'handoff-legacy', 'SKILL.md'))
   assert.equal(run('--status').status, 'installed')
   assert.equal(run('--uninstall').status, 'removed')
   assert.equal(fs.existsSync(installed.path), false)
@@ -106,6 +156,32 @@ test('status and uninstall do not need a plugin payload or create an absent conf
   assert.equal(installHandoffAlias({ claudeHome: home, pluginRoot: missingPlugin, action: 'status' }).status, 'absent')
   assert.equal(installHandoffAlias({ claudeHome: home, pluginRoot: missingPlugin, action: 'uninstall' }).status, 'removed')
   assert.equal(fs.existsSync(home), false)
+})
+
+test('native migration is the default and only removes an unchanged owned legacy alias', t => {
+  const { home } = fixture(t)
+  assert.equal(manageHandoffCommand({ claudeHome: home }).status, 'native-ready')
+  assert.equal(fs.existsSync(home), false)
+  const alias = installHandoffAlias({ claudeHome: home })
+  assert.equal(manageHandoffCommand({ claudeHome: home }).status, 'native-ready')
+  assert.equal(fs.existsSync(alias.path), false)
+  installHandoffAlias({ claudeHome: home })
+  fs.appendFileSync(alias.path, '\nUser customization')
+  const edited = fs.readFileSync(alias.path, 'utf8')
+  assert.equal(manageHandoffCommand({ claudeHome: home }).status, 'conflict')
+  assert.equal(fs.readFileSync(alias.path, 'utf8'), edited)
+})
+
+test('CLI defaults to native migration and legacy alias creation is explicit', t => {
+  const { home } = fixture(t)
+  const installer = path.join(pluginRoot, 'bin', 'install-handoff.mjs')
+  const run = (...args) => JSON.parse(execFileSync(process.execPath, [installer, '--claude-home', home, ...args], { encoding: 'utf8', shell: false }))
+  assert.equal(run().status, 'native-ready')
+  assert.equal(fs.existsSync(home), false)
+  assert.equal(run('--legacy-alias').status, 'installed')
+  assert.equal(run().status, 'native-ready')
+  assert.equal(fs.existsSync(path.join(home, 'commands', 'handoff.md')), false)
+  assert.equal(run('--native').status, 'native-ready')
 })
 test('diagnostics distinguish routing IDs from display names without guessing a replacement', () => {
   const settings = { model: 'opus', env: { ANTHROPIC_DEFAULT_OPUS_MODEL: 'provider-model-a', ANTHROPIC_DEFAULT_OPUS_MODEL_NAME: 'provider-model-b', ANTHROPIC_DEFAULT_SONNET_MODEL: 'provider-small', ANTHROPIC_AUTH_TOKEN: 'private-auth-secret' } }

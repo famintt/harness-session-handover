@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: "Save current progress and continue in a fresh chat. Use for 交接继续、换个新聊天继续、保存进度 or explicit session handoff requests. In Codex desktop, create and open a native chat with the summary and next action. Requests to explain, repair or modify this plugin do not themselves request a handoff."
+description: "In a new/current chat, list all unarchived chats with stable numbers, then read the selected history and continue here without the old model. Use for $handoff, 交接继续, 继续第N个, 保存进度, or explicit session handoff requests. Only an explicit request to open another new chat uses the separate save-and-create workflow. Plugin maintenance requests do not execute handoff."
 ---
 
 # Harness session handover · 一句话交接
@@ -9,16 +9,20 @@ Make a handoff an action the assistant completes, not a set of commands for the 
 
 The skill's short name is `handoff`. In Codex CLI, invoke it with `$handoff` or select it through `/skills`. A literal `/handoff` is a handoff request if the host delivers it to the assistant, but this plugin cannot register a new bare slash command in a host that rejects unknown commands. Do not claim that installing the plugin adds such a CLI command.
 
-For a request to recover when the old model is unresponsive, the plugin also provides the native “Harness session handover” panel. Its button reads local records and sends to a new chat without running this skill in the stalled chat. Direct the user to that installed panel when available; do not describe sending a prompt to the stalled model as equivalent to a clickable recovery button. The workflows below remain for normal conversational handoff requests.
+The default is a receiving-chat picker: the user opens a new chat, invokes this skill, and selects an old chat. Read saved history without asking the old model to respond. Continue in the current receiving chat. The existing panel remains an optional separate recovery route.
 
 ## Choose the requested action
 
-- **“交接继续” / “换个新聊天继续” / “handoff and continue”**: save the latest progress, create a fresh chat, send the continuation as its initial prompt, and open it. This is authorization to create that one chat; do not ask again whether to start it.
+- **Bare `$handoff`, a delivered literal `/handoff`, skill selection, or “交接继续” with no explicit new-chat request**: read [current-chat selection](references/current-chat.md), list all unarchived chats with fixed numbers, and wait for the user's source choice. Do not select the current or latest chat automatically.
+- **`$handoff N` / “继续第 N 个” after a listing**: resolve N against that displayed snapshot, read the selected source, and continue the underlying task in this current chat. Do not create, open, switch, or message another chat.
+- **Explicit “把当前聊天交接到另一个新聊天” / “换个新聊天继续” / “handoff into a fresh chat”**: use the save-and-create workflow below. Save the latest progress, create a fresh chat, send the continuation as its initial prompt, and open it. This is authorization to create that one chat.
 - **“保存进度” / “只保存，不开新聊天”**: save a new snapshot and report its location. Do not create a chat.
 - **“继续上次交接”**: inspect the identified/latest relevant receipt in the current workspace. Open an existing destination if one exists; start a saved, not-yet-launched handoff when that is what the user requested. Do not use another project's latest record.
-- A bare invocation with no other request means save and continue. A request about the plugin itself, including editing or debugging it, means work on the plugin; it does not mean execute a handoff.
+- A request about the plugin itself, including editing or debugging it, means work on the plugin; it does not mean execute a handoff.
 
 One handoff does not authorize recurring handoffs, background monitoring, or automatic rotation. Configure those only if expressly requested, with a stopping condition.
+
+The remaining sections apply only to explicit save-only or save-and-create requests. A source selection stays in this chat and uses the current-chat reference.
 
 ## Capture useful context
 

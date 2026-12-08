@@ -37,13 +37,13 @@ function setup(t, options = {}) {
   return {hub,source,calls,titles,root}
 }
 
-test('bare /handoff saves final source events and continues once with the short receiving title',async t=>{
+test('explicit /handoff recover saves final source events and creates one receiving chat',async t=>{
   let completed=false
   const {hub,source,calls,titles}=setup(t,{whenIdle:async()=>{calls.push('idle');completed=true}})
   source.deriveMessages=()=>[{role:'user',content:'ORIGINAL GOAL'},...(completed?[{role:'assistant',content:'FINAL RESULT'}]:[])]
   const command=hub.commandDefinition()
   assert.equal(command.name,'handoff')
-  const response=await command.handler({agent:{session:source},rawInput:''})
+  const response=await command.handler({agent:{session:source},rawInput:'recover'})
   assert.equal(response.kind,'success')
   const result=JSON.parse(response.text)
   assert.equal(result.phase,'prompted')
@@ -56,7 +56,7 @@ test('bare /handoff saves final source events and continues once with the short 
   assert.ok(prompt.includes(`handoff-request: ${record.requestId}`))
   assert.match(prompt,/ORIGINAL GOAL/)
   assert.match(prompt,/FINAL RESULT/)
-  await command.handler({agent:{session:source},rawInput:'  '})
+  await command.handler({agent:{session:source},rawInput:'recover'})
   assert.equal(calls.filter(x=>x==='create').length,1)
   assert.equal(titles.length,1)
 })

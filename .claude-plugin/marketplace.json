@@ -5,14 +5,14 @@
   },
   "metadata": {
     "description": "Local session recovery and handoff for Claude Code.",
-    "version": "1.4.0"
+    "version": "1.5.0"
   },
   "plugins": [
     {
       "name": "harness-session-handover",
       "source": "./platforms/claude-code",
       "description": "保存当前任务进度，通过本地恢复面板或技能在新聊天继续。",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "author": {
         "name": "famintt"
       },

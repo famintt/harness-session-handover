@@ -572,7 +572,7 @@ export function createCodexAdapter(dependencies = {}) {
         if (options.signal?.aborted) onAbort()
         sessionTimer = timer(() => stop('error', 'session_timeout'), limits.sessionTimeoutMs)
         if (!outcome) {
-          await rpc('initialize', { clientInfo: { name: 'session_handoff', title: 'Harness session handover', version: '1.4.0' } })
+          await rpc('initialize', { clientInfo: { name: 'session_handoff', title: 'Harness session handover', version: '1.5.0' } })
           send({ method: 'initialized', params: {} })
           const reply = await rpc('thread/start', {
             cwd: options.cwd, approvalPolicy: route.approvalPolicy, sandbox: route.sandbox,

@@ -7,7 +7,7 @@
     {
       "name": "harness-session-handover",
       "source": "./",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "description": "Harness session handover：从本地记录保存摘要，在 VS Code 预填新聊天提示或启动独立交互终端。"
     }
   ],

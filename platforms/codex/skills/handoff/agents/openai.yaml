@@ -1,6 +1,6 @@
 interface:
   display_name: "Harness session handover"
-  short_description: "一句话保存当前目标和进度，在新聊天接着做；也可以只保存进度"
-  default_prompt: "使用 $handoff，把当前工作的目标、进度和下一步交接到新聊天，并在那里继续。"
+  short_description: "列出未归档聊天，选编号后读取旧记录，在当前聊天接着做"
+  default_prompt: "使用 $handoff，列出所有未归档聊天并编号；等我选择后读取该聊天历史，在当前聊天接续。"
 policy:
   allow_implicit_invocation: true

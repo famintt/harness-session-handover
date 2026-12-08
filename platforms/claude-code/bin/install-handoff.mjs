@@ -16,17 +16,22 @@ function write(file, data) {
   finally { if (stat(temporary)) fs.unlinkSync(temporary) }
 }
 function commandText(pluginRoot) {
-  const entry = path.join(pluginRoot, 'skills', 'handoff', 'SKILL.md').replaceAll('\\', '/')
-  return `---\ndescription: "保存进度并在新聊天继续；Harness session handover"\nargument-hint: "[备注，或：只保存]"\n---\n\n<!-- ${OWNER} -->\nRead the handoff workflow at ${JSON.stringify(entry)} and follow it for this request. The plugin root is ${JSON.stringify(pluginRoot.replaceAll('\\', '/'))}. If the file is missing, ask the user to reinstall the /handoff alias from the current plugin location; do not invent a source session.\n\nClaude-provided current source session ID: ${'${CLAUDE_SESSION_ID}'}. Use it only if the host substituted a valid UUID; otherwise use the SessionStart hook or select the source in the recovery panel.\n\nUser request: $ARGUMENTS\nAn empty request means save progress and continue in a new chat. Do not perform a second handoff when this command is mentioned inside an already-completed continuation record.\n`
+  const source = fs.readFileSync(path.join(pluginRoot, 'skills', 'handoff-legacy', 'SKILL.md'), 'utf8').replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
+  const frontmatter = /^---\n[\s\S]*?\n---(?:\n|$)/.exec(source)
+  if (source.startsWith('---\n') && !frontmatter) throw new Error('Plugin handoff skill frontmatter is incomplete')
+  const workflow = (frontmatter ? source.slice(frontmatter[0].length) : source).trim()
+  if (!workflow) throw new Error('Plugin handoff skill has no workflow')
+  return `---\ndescription: "列出聊天并按编号接手（旧宿主模型兼容入口）；Harness session handover"\nargument-hint: "[序号 | panel | 只保存]"\n---\n\n<!-- ${OWNER} -->\nThis is the legacy model-assisted fallback. The complete handoff workflow is included below; follow it directly without a separate read of SKILL.md. The plugin root is ${JSON.stringify(pluginRoot.replaceAll('\\', '/'))}. Resolve the workflow's bin/ and launcher paths from this root.\n\nClaude-provided current chat ID: ${'${CLAUDE_SESSION_ID}'}. Use it only if the host substituted a valid UUID. For choosing a previous chat, this is the receiving target ID, never an automatically selected source. Otherwise obtain the current ID from the SessionStart hook, or use the recovery panel.\n\nUser request: $ARGUMENTS\nAn empty request means list unarchived local conversations for an explicit numbered choice.\n\n${workflow}\n`
 }
-export function installHandoffAlias({ claudeHome = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), pluginRoot = pluginDefault, action = 'install' } = {}) {
-  if (!['install', 'status', 'uninstall'].includes(action)) throw new Error('Unknown action')
+export function installHandoffAlias({ claudeHome = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), pluginRoot = pluginDefault, action = 'native' } = {}) {
+  if (!['native', 'install', 'status', 'uninstall'].includes(action)) throw new Error('Unknown action')
   const home = path.resolve(claudeHome), directory = path.join(home, 'commands')
   const root = action === 'install' ? fs.realpathSync(pluginRoot) : null
-  if (root && !fs.statSync(path.join(root, 'skills', 'handoff', 'SKILL.md')).isFile()) throw new Error('Plugin handoff skill is missing')
+  if (root && !fs.statSync(path.join(root, 'skills', 'handoff-legacy', 'SKILL.md')).isFile()) throw new Error('Plugin handoff skill is missing')
   const file = path.join(directory, 'handoff.md'), manifest = path.join(directory, '.harness-session-handover-handoff.json')
   if (stat(directory)?.isSymbolicLink()) return { status: 'conflict', conflicts: [directory], message: 'commands 目录是链接；未更改它。' }
-  if (action !== 'install' && !stat(directory)) return { status: action === 'status' ? 'absent' : 'removed', path: file }
+  if (action === 'native' && stat(path.join(home, 'skills', 'handoff'))) return { status: 'conflict', conflicts: [path.join(home, 'skills', 'handoff')], message: '已有用户级 /handoff 技能；未更改。请先自行处理同名冲突。' }
+  if (action !== 'install' && !stat(directory)) return { status: action === 'native' ? 'native-ready' : action === 'status' ? 'absent' : 'removed', path: file }
   fs.mkdirSync(directory, { recursive: true })
   const lock = path.join(directory, '.harness-session-handover-handoff.lock')
   let lockFd
@@ -42,18 +47,18 @@ export function installHandoffAlias({ claudeHome = process.env.CLAUDE_CONFIG_DIR
       if (current !== null && (previous?.owner !== OWNER || previous.sha256 !== hash(current))) conflicts.push(file)
       if (previous && previous.owner !== OWNER) conflicts.push(manifest)
     }
-    if (conflicts.length) return { status: 'conflict', conflicts, message: '已有 /handoff 命令、技能或用户改写；未覆盖。请先自行处理冲突，或使用 /harness-session-handover:handoff。' }
+    if (conflicts.length) return { status: 'conflict', conflicts, message: '已有 /handoff 命令、技能或用户改写；未覆盖。请先自行处理冲突，或使用 /harness-session-handover:handoff-legacy。' }
     if (action === 'status') return { status: current === null ? 'absent' : 'installed', path: file, pluginRoot: previous?.pluginRoot }
-    if (action === 'uninstall') {
+    if (action === 'uninstall' || action === 'native') {
       if (current !== null) fs.unlinkSync(file)
       if (manifestStat) fs.unlinkSync(manifest)
-      return { status: 'removed', path: file }
+      return { status: action === 'native' ? 'native-ready' : 'removed', path: file }
     }
     const next = commandText(root)
     if (current === next) return { status: 'unchanged', path: file, pluginRoot: root }
     // A failed second write leaves a hash mismatch: the next run refuses to overwrite.
     write(file, next)
-    write(manifest, JSON.stringify({ owner: OWNER, version: '1.4.0', pluginRoot: root, sha256: hash(next) }, null, 2) + '\n')
+    write(manifest, JSON.stringify({ owner: OWNER, version: '1.5.0', pluginRoot: root, sha256: hash(next) }, null, 2) + '\n')
     return { status: current === null ? 'installed' : 'updated', path: file, pluginRoot: root }
   } finally { fs.closeSync(lockFd); fs.unlinkSync(lock) }
 }
@@ -61,9 +66,9 @@ export function main(args = process.argv.slice(2)) {
   const options = {}
   for (let i = 0; i < args.length; i++) {
     const key = args[i]
-    if (key === '--help' || key === '-h') { console.log('node bin/install-handoff.mjs [--claude-home DIR] [--status|--uninstall]\n安装或更新用户级 /handoff 别名；已有冲突命令/技能和用户改写会保留。'); return }
+    if (key === '--help' || key === '-h') { console.log('node bin/install-handoff.mjs [--claude-home DIR] [--native|--legacy-alias|--status|--uninstall]\n默认迁移到原生 /handoff：只移除本插件拥有且未改写的旧别名；重新打开已启用插件的聊天后生效。\n旧宿主可用 --legacy-alias 安装依赖模型的兼容别名。已有冲突命令/技能和用户改写会保留。'); return }
     if (key === '--claude-home' && !options.claudeHome && args[i + 1] && !args[i + 1].startsWith('--')) options.claudeHome = args[++i]
-    else if (['--status', '--uninstall'].includes(key) && !options.action) options.action = key.slice(2)
+    else if (['--native', '--legacy-alias', '--status', '--uninstall'].includes(key) && !options.action) options.action = key === '--legacy-alias' ? 'install' : key.slice(2)
     else throw new Error('Invalid or repeated option: ' + key)
   }
   const result = installHandoffAlias(options)

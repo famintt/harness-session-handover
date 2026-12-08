@@ -52,7 +52,7 @@ export function createRpcHandler({ service = createPanelService({ codexHome: pro
     let result
     try {
       if (!params || typeof params !== 'object' || Array.isArray(params)) throw Object.assign(new Error('Invalid params'), { code: -32602 })
-      if (method === 'initialize') result = { protocolVersion: SUPPORTED_PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : SUPPORTED_PROTOCOLS[0], capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } }, serverInfo: { name: 'session-handoff-panel', version: '1.4.0' }, instructions: 'The handoff panel operates from local saved history and never asks the source model to summarize.' }
+      if (method === 'initialize') result = { protocolVersion: SUPPORTED_PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : SUPPORTED_PROTOCOLS[0], capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } }, serverInfo: { name: 'session-handoff-panel', version: '1.5.0' }, instructions: 'The handoff panel operates from local saved history and never asks the source model to summarize.' }
       else if (method === 'ping') result = {}
       else if (method === 'tools/list') result = { tools: actions }
       else if (method === 'resources/list') result = { resources: [{ uri: RESOURCE_URI, name: 'session-handoff-panel', title: 'Harness session handover', mimeType: 'text/html;profile=mcp-app', description: '从本地记录一键交接到新聊天。' }] }

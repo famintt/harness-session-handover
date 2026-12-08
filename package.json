@@ -1,6 +1,6 @@
 {
   "name": "harness-session-handover-workspace",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "Reusable local session handoff plugins for Codex, Claude Code and DeepSeek Harness.",
   "license": "MIT",

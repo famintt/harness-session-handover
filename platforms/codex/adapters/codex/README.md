@@ -68,4 +68,4 @@ For a packaged Codex installation, use the native plugin skill as the user-facin
 
 `node --test tests/codex-adapter.test.mjs tests/codex-discovery.test.mjs` uses an injected in-memory child process. It covers protocol ordering, route handling, event counting, approvals, budget interruption, exhaustion classification, abort/deadline/cleanup behavior, and malformed or oversized output. It does not call `codex`, contact a provider, or establish a Codex account's quota/reset behavior. `tests/codex-discovery.test.mjs` covers executable resolution (env override, PATH precedence, highest desktop package version, unreadable `WindowsApps`) with an injected filesystem.
 
-Run these commands from platforms/codex in the source checkout. Release ZIPs omit tests. Version 1.4.0 does not claim a live authenticated model or desktop continuation test.
+Run these commands from platforms/codex in the source checkout. Release ZIPs omit tests. Version 1.5.0 does not claim a live authenticated model or desktop continuation test.

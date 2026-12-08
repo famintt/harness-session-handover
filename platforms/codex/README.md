@@ -1,9 +1,10 @@
 # Harness session handover for Codex
 
-把当前目标、进度与下一步保存下来，在新聊天继续。版本 **1.4.0**，MIT 许可证，Node.js **^22.19.0 或 >=24.0.0**；无需安装 npm 依赖。
+在当前新聊天选择一个旧聊天，读取已保存的历史后接着做。版本 **1.5.0**，MIT 许可证，Node.js **^22.19.0 或 >=24.0.0**；无需安装 npm 依赖。
 
-- **旧模型仍可响应**：使用 `handoff` 技能或说“交接继续”，由技能整理摘要并创建、打开一个新的桌面聊天；Codex CLI 中输入 `$handoff`，也可通过 `/skills` 选择。
-- **旧模型已卡住**：打开“Harness session handover”面板，直接读取本机已保存的聊天记录，再保存并请求新开聊天。
+- **默认入口**：先开一个新聊天，输入 `$handoff` 或选择 `handoff` 技能。助手列出全部未归档聊天并编号；回复“继续第 3 个”或 `$handoff 3`，就在当前聊天继续。
+- **旧模型已卡住**：同样在新聊天选择来源；读取的是已保存历史，不请求旧模型回应。桌面优先使用原生聊天列表和历史工具，CLI 使用本地日志。
+- **明确要另开新聊天**：说“把当前聊天交接到另一个新聊天”或“换个新聊天继续”，仍使用原来的保存、创建和打开流程。
 - **只想备份**：说“只保存进度，不开新聊天”，或在面板点击“仅保存交接”。
 
 项目主页：[famintt/harness-session-handover](https://github.com/famintt/harness-session-handover)。另外两个平台使用各自的安装包。
@@ -15,7 +16,7 @@
 使用支持 `codex plugin` 子命令的 Codex CLI。命令已按 `codex-cli 0.174.0-alpha.17` 的帮助和隔离本地安装流程核对：
 
 ```sh
-codex plugin marketplace add famintt/harness-session-handover --ref v1.4.0
+codex plugin marketplace add famintt/harness-session-handover --ref v1.5.0
 codex plugin add harness-session-handover@harness-session-handover
 codex plugin list --marketplace harness-session-handover
 ```
@@ -24,7 +25,7 @@ codex plugin list --marketplace harness-session-handover
 
 ### 从 Release ZIP 安装
 
-从 [v1.4.0 Release](https://github.com/famintt/harness-session-handover/releases/tag/v1.4.0) 下载 `harness-session-handover-codex-1.4.0.zip`，解压到固定目录。找到同时包含 `plugin.json`、`mcp.json`、`skills/` 和 `.agents/` 的 `harness-session-handover` 目录，用实际绝对路径替换下面的示例：
+从 [v1.5.0 Release](https://github.com/famintt/harness-session-handover/releases/tag/v1.5.0) 下载 `harness-session-handover-codex-1.5.0.zip`，解压到固定目录。找到同时包含 `plugin.json`、`mcp.json`、`skills/` 和 `.agents/` 的 `harness-session-handover` 目录，用实际绝对路径替换下面的示例：
 
 ```sh
 codex plugin marketplace add "C:/plugins/harness-session-handover"
@@ -47,7 +48,7 @@ codex plugin add harness-session-handover@harness-session-handover
 
 ### 更新当前名称的安装
 
-结束正在运行的交接后再更新。固定到 `v1.4.0` 的 Git 市场不会因为刷新而自动切换到另一个 Release。升级到其他版本时，先在 Releases 中确认目标标签，然后重新配置来源；把下面的 `TARGET_TAG` 替换为那个实际标签：
+结束正在运行的交接后再更新。固定到 `v1.5.0` 的 Git 市场不会因为刷新而自动切换到另一个 Release。升级到其他版本时，先在 Releases 中确认目标标签，然后重新配置来源；把下面的 `TARGET_TAG` 替换为那个实际标签：
 
 ```sh
 codex plugin remove harness-session-handover@harness-session-handover
@@ -79,18 +80,21 @@ $handoff
 
 桌面可以选择 `handoff` 技能，或输入“交接继续”。若桌面版本把 `/handoff` 交给助手，技能按同一个请求处理。当前已核对的官方 CLI 没有注册插件裸 `/handoff` 的扩展接口，未知斜杠命令可能在到达助手之前被拦截；本插件不修改宿主、不安装包装器，也不宣称安装后 CLI 可使用 `/handoff`。入口依据见 [官方 Skills 文档](https://developers.openai.com/codex/skills) 和 [CLI 斜杠命令文档](https://developers.openai.com/codex/cli/slash-commands)。
 
-在需要接手的聊天里输入 **“交接继续”** 或 **“换个新聊天继续”**。助手保存原任务目标、约束、工作目录、已完成事项、验证证据和剩余步骤，再通过当前桌面提供的原生工具创建并打开一个新聊天。交接一次只创建一次，新聊天继续原任务。
+在当前接手聊天输入 **`$handoff`**，先选择来源。列表保留来源标题并固定编号；后续新增聊天或更新时间变化不会把原编号指向另一个来源。选择后会重新检查归档状态，读取原聊天记录并保留目标、约束、工作目录、已完成事项、验证证据和剩余步骤，在当前聊天继续。当前聊天可以显示在列表中，但不能选自己。
 
 | 请求 | 行为 |
 | --- | --- |
-| `$handoff` / 选择 `handoff` 技能 | 保存快照并继续；使用当前宿主可用的桌面或 CLI 路径 |
-| `交接继续` | 保存快照，创建并打开新聊天 |
+| `$handoff` / 选择 `handoff` 技能 / `交接继续` | 列出全部未归档聊天和固定编号，等待选择 |
+| `$handoff N` / `继续第 N 个` | 读取该编号来源的历史，在当前聊天继续 |
+| `换个新聊天继续` / `把当前聊天交接到另一个新聊天` | 保存当前进度，创建并打开另一个新聊天 |
 | `只保存进度，不开新聊天` | 只保存文档 |
 | `继续上次交接` | 查看当前项目的回执；已有目标则打开它，尚未启动才创建 |
 
-本地无项目聊天的新默认目录可能与原目录不同。接手提示会明确原工作目录并要求在那里继续，不复制项目文件到新目录。远程聊天需要匹配同一执行主机的项目；没有匹配目的地时先保存文档。
+桌面列表读取所有分页，并保留各来源的执行主机；历史读取继续遍历旧聊天的轮次和条目分页。CLI 列出全部可验证活动日志，包含未写入名称索引的记录，并同时排除本地数据库归档和归档目录。没有读取某个主机或某页时会明确说明，不把部分结果称作全部。
 
-新交接的标题统一为 `handoff-` 加 12 位记录标识，例如 `handoff-0123456789ab`。接手提示首行就是这个标识；桌面原生创建工具显式使用同一个标题，不再添加“继续先前工作的交接记录”等前缀。面板发送扩展没有已验证的显式标题参数，因此使用同样的首行提示，并要求接手助手在宿主提供重命名工具时设置该标题，最终显示名称仍取决于宿主能力。已有聊天与旧回执不会被批量改名。
+当前聊天默认目录可能与原目录不同。接手提示会明确原工作目录并要求在那里继续，不复制项目文件到新目录。选中远程来源不会自动切换当前执行主机；原目录无法访问时会说明所需主机或目录权限。选择流程保持当前模型、权限和聊天不变。
+
+接手聊天标题统一为 `handoff-` 加 12 位记录标识，例如 `handoff-0123456789ab`。默认编号选择流程保留来源原始标题供核对；接手提示首行使用纯标识，若宿主提供 `set_thread_title` 等工具，就将当前接手聊天改成该标题，不加前后缀。明确新建聊天的旧流程通过创建工具设置同样的标题。面板新建扩展没有已验证的显式标题参数，仍使用标识首行并在接手后按宿主能力命名。
 
 ## 面板恢复：不等待旧模型
 
@@ -110,6 +114,7 @@ $handoff
 | --- | --- |
 | 面板读取的本地记录 | `CODEX_HOME`，未设置时为 `~/.codex` 的 `sessions/`、`archived_sessions/` 和 `session_index.jsonl` |
 | 面板与桌面回执、摘要、接手提示 | `~/.session-handoff/desktop/` |
+| 当前聊天选择快照、来源接收记录和摘要 | `~/.session-handoff/codex-picker/` |
 | 自然语言交接的工作区快照 | 原工作区 `work/session-handoff/` 下的独立子目录 |
 | 受控 CLI 交接状态 | `~/.session-handoff/` |
 
@@ -119,7 +124,17 @@ $handoff
 
 ## 受控 CLI 入口（可选）
 
-这条路径启动独立 CLI 子进程，不会切换当前可见的桌面聊天；需要目标 CLI 已安装并登录。从本插件目录执行：
+默认编号选择使用本地辅助脚本，由技能代为执行；它只读旧记录并保存选择状态，不启动另一个模型或聊天：
+
+```sh
+node bin/current-chat-picker.mjs list --target-session CURRENT_CHAT_UUID
+node bin/current-chat-picker.mjs choose --target-session CURRENT_CHAT_UUID --snapshot SNAPSHOT_UUID --selection 3
+node bin/current-chat-picker.mjs mark --target-session CURRENT_CHAT_UUID --record RECORD_UUID --outcome accepted
+```
+
+当前 ID 可来自已验证的宿主上下文或 `CODEX_THREAD_ID` / `CODEX_SESSION_ID`；没有该身份时不能用“最近聊天”替代。桌面原生列表另通过 `capture` 固定完整分页结果，原生历史读完后通过 `accept` 保存摘要。重复选择同一目标/来源返回已有接收记录，避免重复接手。
+
+以下旧版受控运行路径仅用于明确要求新建受控会话的请求。它启动独立 CLI 子进程，需要目标 CLI 已安装并登录。从本插件目录执行：
 
 ```sh
 node bin/handoff.mjs --help

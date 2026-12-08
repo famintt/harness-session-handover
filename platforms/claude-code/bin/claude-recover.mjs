@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { ClaudeRecovery } from '../shared/claude-recovery.mjs'
 import { diagnoseModelConfig } from '../shared/model-diagnostics.mjs'
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-export const HELP = `Harness session handover · Claude Code 1.4.0 — 独立于旧聊天的本地恢复
+export const HELP = `Harness session handover · Claude Code 1.5.0 — 独立于旧聊天的本地恢复
 
 node bin/claude-recover.mjs panel [--open] [--port 0]
 node bin/claude-recover.mjs list
@@ -91,7 +91,7 @@ export async function main(args = process.argv.slice(2)) {
   const service = new ClaudeRecovery({ claudeHome:options['claude-home'], stateDir:options['state-dir'], executable:options.executable })
   if (command === 'panel') {
     const { server, url } = await startRecoveryServer({ service, port:Number(options.port ?? 0) })
-    console.log(`Harness session handover · Claude Code 1.4.0\n请在本机浏览器打开：${url}\n保持此窗口运行；Ctrl+C 关闭面板服务。`)
+    console.log(`Harness session handover · Claude Code 1.5.0\n请在本机浏览器打开：${url}\n保持此窗口运行；Ctrl+C 关闭面板服务。`)
     if (options.open) {
       const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
       const child = spawn(command,[url],{stdio:'ignore',shell:false,windowsHide:true})

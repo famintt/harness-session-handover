@@ -2,15 +2,15 @@
 
 把当前任务的目标、已完成进度和下一步保存下来，在新聊天继续。支持 **Codex、Claude Code 和 DeepSeek Harness**；旧模型无响应时，可以直接从已保存的本地聊天记录准备交接。
 
-[下载 v1.4.0](https://github.com/famintt/harness-session-handover/releases/tag/v1.4.0) · [更新记录](CHANGELOG.md) · [维护与发布](docs/RELEASING.md) · [MIT 许可证](LICENSE)
+[下载 v1.5.0](https://github.com/famintt/harness-session-handover/releases/tag/v1.5.0) · [更新记录](CHANGELOG.md) · [维护与发布](docs/RELEASING.md) · [MIT 许可证](LICENSE)
 
 ## 先选你的平台
 
 | 平台 | 推荐入口 | 安装文件 | 详细说明 |
 | --- | --- | --- | --- |
-| Codex 桌面 | “Harness session handover”面板；也可说“交接继续” | `harness-session-handover-codex-1.4.0.zip` | [Codex README](platforms/codex/README.md) |
-| Claude Code / VS Code Claude 扩展 | `/handoff` 短命令；独立本地恢复面板 | `harness-session-handover-claude-code-1.4.0.zip` | [Claude Code README](platforms/claude-code/README.md) |
-| DeepSeek Harness | 聊天输入区的“交接”按钮 | `harness-session-handover-dsh-1.4.0.tgz` | [DSH README](platforms/dsh/README.md) |
+| Codex 桌面 / CLI | 新聊天使用 `$handoff` 选择未归档来源 | `harness-session-handover-codex-1.5.0.zip` | [Codex README](platforms/codex/README.md) |
+| Claude Code / VS Code Claude 扩展 | `/handoff` 编号列表；独立本地恢复面板 | `harness-session-handover-claude-code-1.5.0.zip` | [Claude Code README](platforms/claude-code/README.md) |
+| DeepSeek Harness | 新聊天输入 `/handoff`，按编号接手 | `harness-session-handover-dsh-1.5.0.tgz` | [DSH README](platforms/dsh/README.md) |
 
 运行需要 **Node.js 22.x（≥22.19）或 ≥24**。插件没有第三方运行时依赖，不需要 `npm install`。Python 只用于维护者打包，普通用户无需安装。
 
@@ -21,7 +21,7 @@
 支持插件管理的 Codex CLI 可以直接添加本仓库：
 
 ```bash
-codex plugin marketplace add famintt/harness-session-handover --ref v1.4.0
+codex plugin marketplace add famintt/harness-session-handover --ref v1.5.0
 codex plugin add harness-session-handover@harness-session-handover
 ```
 
@@ -29,16 +29,16 @@ codex plugin add harness-session-handover@harness-session-handover
 
 也可以下载 Codex ZIP，解压到固定目录，在支持本地市场的客户端添加解压后的 `harness-session-handover/` 目录。详见[离线安装与版本限制](platforms/codex/README.md)。桌面插件入口及面板能力取决于宿主版本；没有 `plugin` 子命令的旧客户端无法执行上面的命令。
 
-**聊天还能响应时**，桌面端可以说“交接继续”。Codex 官方 CLI 使用技能入口 `$handoff`（也可通过 `/skills` 选择）；官方 CLI 不支持插件注册裸 `/handoff`，因此不伪造该命令。
+**在新聊天中**使用技能入口 `$handoff`（也可通过 `/skills` 选择），列出全部可读取的未归档聊天及序号，再告诉助手“继续第 3 个”。选择固定绑定这次列表中的来源，助手读取旧记录并在当前聊天继续；旧模型无需回应。Codex 官方 CLI 不支持插件注册裸 `/handoff`，因此保留官方 `$handoff` 入口。
 
 ```text
 $handoff
 ```
 
-桌面自然语言入口：
+仍要从能够响应的旧聊天保存进度并新开聊天时，明确说：
 
 ```text
-交接继续
+保存进度，并换个新聊天继续
 ```
 
 助手会保存进度，并通过可用的桌面原生工具创建和打开新聊天。只想保存时：
@@ -49,44 +49,36 @@ $handoff
 
 **旧模型已经无响应时**，打开“Harness session handover”面板，核对或选择未归档的来源聊天，填写可选备注，再点“交接并新开聊天”。此入口直接读取本地记录，不要求旧模型先回复。面板也有“仅保存交接”；宿主不支持创建新聊天时，仍可保存文档。
 
-## Claude Code：独立恢复面板
+## Claude Code：在新聊天选择旧会话
 
-1. 下载 Claude ZIP 并解压，进入其中的 `harness-session-handover/`。
-2. Windows 双击 `open-handoff-panel.cmd`；其他方式可在该目录执行：
+安装插件并加载新版后，在 **新聊天** 输入：
 
-```bash
-node bin/claude-recover.mjs panel --open
+```text
+/handoff
 ```
 
-3. 保持服务终端运行，在本机浏览器中选择来源聊天并核对工作目录。
-4. 在 VS Code 打开原项目，停止旧 Claude 运行，在面板勾选确认后点击交接。
-5. 新聊天会预填接手提示。**检查目录、模型和权限后，手动点击发送。**
+本地命令列出所有可读取的未归档主会话，每项带序号。输入 `/handoff 3`，或告诉当前模型“继续第 3 个”，即可读取对应旧记录并在当前聊天接手。列表与摘要由本地代码生成，不请求旧模型；接手后不会再创建第二个聊天或重复交接。
 
-独立面板不要求先安装本插件的技能，也不要求单独安装 Claude CLI。它是本地浏览器页面，不是 VSIX 扩展。若链接未能打开正确窗口，可在面板复制接手提示，在原项目手工新建聊天继续。自动打开独立交互终端的另一条路线仅实现 Windows，并要求原生 Claude CLI。
+若 Claude 宿主禁止命令处理过程中直接提交消息，插件会把所选摘要留在当前聊天上下文，提示发送一句“继续”；新模型收到后开始工作。也可直接用“继续第 3 个”选择，省去额外的 `/handoff 3`。
 
-要在 Claude Code 和 VS Code 的 Claude 聊天中使用 `/handoff`，先安装插件：
+编号绑定当次列表的固定会话 ID，选择时再次核对归档状态。Claude 原生归档和 VS Code 隐藏的会话均会过滤；不默认选择当前聊天或最近聊天。
 
 ```bash
 claude plugin marketplace add famintt/harness-session-handover
 claude plugin install harness-session-handover@harness-session-handover --scope user
 ```
 
-Claude 插件原生命令带命名空间。安装后在已安装的 Claude 插件根目录运行以下跨平台命令，即可添加用户级短别名：
+从新插件实际安装目录运行 `node bin/install-handoff.mjs`，检查冲突并移除本插件曾安装且未改写的旧文本别名，使原生 `/handoff` 生效。用户自有命令会保留。然后重载 VS Code 或重新打开 CLI。聊天内原生命令需要宿主支持插件 modules 与命令注册；[Claude Code README](platforms/claude-code/README.md) 说明兼容边界与离线安装。
 
-```bash
-node bin/install-handoff.mjs
-```
+如果整个宿主无法操作，可从插件目录运行 `node bin/open-handoff-panel.mjs`，打开独立来源选择面板。面板还提供仅保存、VS Code 新聊天草稿和 Windows 独立终端；VS Code 草稿需要核对后手动发送。
 
-然后新建或重新打开 Claude 聊天，输入 `/handoff`；只保存可输入 `/handoff 只保存进度，不开新聊天`。安装器遵循 `CLAUDE_CONFIG_DIR`，也支持 `--claude-home DIR`。遇到已有同名用户命令或技能会停止并保留原文件；升级时只更新本插件管理且未被用户改写的别名。完整插件命令继续兼容。
+## DeepSeek Harness：新聊天选择来源
 
-也支持解压目录作为离线市场。两种市场名称和完整步骤见 [Claude Code README](platforms/claude-code/README.md)。
-
-## DeepSeek Harness：工具栏交接
-
-1. 下载 `harness-session-handover-dsh-1.4.0.tgz`，通过 DSH 的本地插件安装入口安装。
+1. 下载 `harness-session-handover-dsh-1.5.0.tgz`，通过 DSH 的本地插件安装入口安装。
 2. 结束正在执行的工作后，完全退出并重开 DSH，让后台与前端一起加载。
-3. 打开来源聊天，在输入区点击“交接”，选择“仅保存交接”或“交接并新开聊天”。后者会先保存，再停止旧运行，确认停止后准备最新摘要并创建接手聊天。
-4. 也可在 DSH 桌面/CLI 输入 `/handoff` 直接执行交接；只保存则使用 `/handoff save`。
+3. 新建接手聊天，输入 `/handoff` 查看所有未归档来源及编号；输入 `/handoff 3`，将所选旧记录载入当前聊天继续。
+4. 可告诉当前模型“继续第 3 个”，通过交接工具读取固定编号来源。列表和读取旧记录均不要求旧模型回应。
+5. 从旧聊天主动保存或另开接手聊天的入口仍保留：`/handoff save`、`/handoff recover`，以及输入区“交接”按钮。
 
 兼容接口范围保持 **`>=0.2.2-rc.5 <0.2.3-0`**，没有把未验证的宿主版本列为支持。已有 Xinchi 自动策略继续保留：全新状态默认开启，仅作用于 `xinchi` provider，升级沿用保存的开关；只想手动交接可在面板关闭。它根据指定 provider 的本地请求估计触发，不代表所有模型的通用额度。其他 provider 可以手动交接。配置、开关和状态目录见 [DSH README](platforms/dsh/README.md)。
 
@@ -94,10 +86,10 @@ node bin/install-handoff.mjs
 
 | 环境 | 交接入口 |
 | --- | --- |
-| Codex 桌面 | “交接继续”、交接面板或 `handoff` 技能 |
-| Codex 官方 CLI | `$handoff`，或 `/skills` 中选择 `handoff` |
-| Claude Code CLI / VS Code | 安装短别名后 `/handoff` |
-| DeepSeek Harness 桌面 / CLI | `/handoff`；`/handoff save` 只保存 |
+| Codex 桌面 | 新聊天使用 `handoff` 技能，按编号在当前聊天接手 |
+| Codex 官方 CLI | 新聊天使用 `$handoff`，或 `/skills` 中选择 `handoff` |
+| Claude Code CLI / VS Code | 原生 `/handoff` 列表，`/handoff N` 接手 |
+| DeepSeek Harness 桌面 / CLI | `/handoff` 列表，`/handoff N` 接手；`/handoff save` 只保存 |
 
 新交接使用简短标题 `handoff-<12位标识>`，不再添加“继续先前工作的交接记录：”前缀。Codex 桌面原生聊天工具和 DSH 使用宿主命名接口；CLI 在宿主支持时显式命名。Codex 面板的新聊天消息接口和 Claude VS Code 的打开链接没有已验证的标题参数，因此接手提示首行使用相同短标题，并在宿主提供重命名工具时请求设置；这些入口的最终自动标题仍由宿主决定。
 
@@ -137,7 +129,7 @@ node bin/claude-recover.mjs diagnose
 **如何校验下载？** 同时下载 `SHA256SUMS.txt`，比较对应文件的 SHA-256。PowerShell 示例：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 ./harness-session-handover-codex-1.4.0.zip
+Get-FileHash -Algorithm SHA256 ./harness-session-handover-codex-1.5.0.zip
 ```
 
 Linux 可在下载目录执行 `sha256sum -c SHA256SUMS.txt`；需要先下载校验表中列出的三个安装包。

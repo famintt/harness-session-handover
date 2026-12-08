@@ -10,7 +10,8 @@ import { runChain } from '../shared/controller.mjs'
 
 export const HELP = `Harness session handover — shared core, DSH / Codex / Claude Code adapters
 
-In Codex desktop, say "交接继续" to the handoff skill to create and open a native chat.
+Use $handoff to list old chats and continue the selected history in the current chat.
+Explicitly say "换个新聊天继续" to save the current work and create another native chat.
 The commands below launch controlled CLI sessions; they do not switch the desktop chat.
 
 node bin/handoff.mjs prepare --platform codex|claude-code --source-session ID --summary-file FILE [route options]
@@ -104,7 +105,7 @@ export function nativeHookContext(platform, input) {
   if (platform === 'claude-code' && typeof input.permission_mode === 'string') prepare.push('--permission-mode', input.permission_mode)
   return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: [
     `[session-handoff] Current ${platform} source session ID: ${input.session_id}.`,
-    ...(platform === 'codex' ? ['For a visible Codex desktop handoff, use the handoff skill and native create_thread/navigation tools when available. The CLI instructions below are the terminal/controlled-process fallback, not the desktop default.'] : []),
+    ...(platform === 'codex' ? ['The default $handoff skill lists unarchived chats and continues the selected saved history in this current chat. Native create_thread/navigation or the CLI start command applies only when the user explicitly requests another new chat.'] : []),
     `To prepare a handoff, first write a complete summary (goal, decisions/reasons, file paths, evidence, unresolved work, next step), then run this command with a real summary path:`,
     'Prepare argument vector (JSON data, not a shell command; pass arguments directly or quote them for the active shell):',
     JSON.stringify(prepare),

@@ -45,7 +45,7 @@
   $('refresh').addEventListener('click',()=>work(async()=>{
     const previous=$('source').value;chats=(await api('list')).chats;
     $('source').replaceChildren(new Option('请选择要交接的会话',''));
-    for(const chat of chats)$('source').add(new Option(chat.title+' · '+chat.cwd,chat.id));
+    for(const [index,chat] of chats.entries())$('source').add(new Option(`${index+1}. ${chat.title} · ${chat.cwd}`,chat.id));
     if(chats.some(x=>x.id===previous))$('source').value=previous;
     await selected();if(!chats.length)message('没有找到可交接的本地主会话记录。可用 --claude-home 指定 Claude 数据目录。');
   }));

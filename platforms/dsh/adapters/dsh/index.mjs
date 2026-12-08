@@ -33,6 +33,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { RecoveryText, textOf } from '../../shared/recovery-text.mjs'
+import { DshPicker } from '../../shared/dsh-picker.mjs'
 
 import {
   DEFAULT_LIMITS,
@@ -937,6 +938,8 @@ class HandoffHub {
 
   /** Command-only recovery avoids calling the unresponsive source model. */
   async action(action, session, input = {}) {
+    if (action === 'list') return this.selectionService().list(session)
+    if (action === 'choose') return this.selectionService().choose(session, { selection: input.selection, snapshotId: input.snapshotId })
     const key = handoffKey(session.id)
     const stats = this.stats.get(key) ?? this.scan(session)
     switch (action) {
@@ -1090,11 +1093,17 @@ class HandoffHub {
 
   // -------------------------------------------------------------- definitions
 
+  selectionService() {
+    const directory = path.join(this.dir, 'picker')
+    if (this.picker?.directory !== directory) this.picker = new DshPicker(this.ctx, { directory, rename: (target, record) => this.nameTarget(target, record) })
+    return this.picker
+  }
+
   commandDefinition() {
     return {
       name: COMMAND_NAME,
-      description: 'Handoff and continue locally; optional save | status | recover | prepare | local | start | later | automatic (JSON input also accepted)',
-      input: { hint: '[recover <note> | save <note> | status | automatic on/off]' },
+      description: 'List all unarchived chats; /handoff N continues the selected source in this chat. Explicit recover/save retain their original behavior.',
+      input: { hint: '[N | list | recover <note> | save <note> | status | automatic on/off]' },
       handler: async (invocation) => {
         const session = invocation?.agent?.session
         if (session === undefined) {
@@ -1103,7 +1112,7 @@ class HandoffHub {
         try {
           const parsed = this.parseCommandInput(invocation.rawInput)
           const result = await this.action(parsed.action, session, parsed)
-          return { kind: result.ok === false ? 'error' : 'success', text: JSON.stringify(result) }
+          return { kind: result.ok === false ? 'error' : 'success', text: result.text ?? JSON.stringify(result) }
         } catch (error) {
           return { kind: 'error', text: JSON.stringify({ ok: false, error: errorText(error) }) }
         }
@@ -1111,7 +1120,7 @@ class HandoffHub {
     }
   }
 
-  /** Bare `/handoff` recovers locally; explicit subcommands retain their behavior. */
+  /** Bare `/handoff` lists fixed choices; numeric input continues in this chat. */
   parseCommandInput(rawInput) {
     const raw = typeof rawInput === 'string' ? rawInput.trim() : ''
     if (raw.startsWith('{')) {
@@ -1123,9 +1132,11 @@ class HandoffHub {
       }
     }
     const [head, ...rest] = raw.split(/\s+/).filter(part => part !== '')
-    if (head === undefined) return { action: 'recover' }
-    if (!['status', 'prepare', 'recover', 'save', 'local', 'start', 'later', 'automatic'].includes(head)) {
-      throw new Error('Unknown handoff action. Use /handoff to continue, /handoff save to save only, or /handoff status.')
+    if (head === undefined) return { action: 'list' }
+    if (/^[1-9]\d*$/.test(head) && rest.length === 0) return { action: 'choose', selection: head }
+    if (head === 'choose' && rest.length === 1 && /^[1-9]\d*$/.test(rest[0])) return { action: 'choose', selection: rest[0] }
+    if (!['list', 'status', 'prepare', 'recover', 'save', 'local', 'start', 'later', 'automatic'].includes(head)) {
+      throw new Error('Unknown handoff action. Use /handoff to list, /handoff N to continue in this chat, or /handoff recover for a new destination.')
     }
     const action = head
     const tail = rest.join(' ').trim()
@@ -1142,6 +1153,12 @@ class HandoffHub {
     return {
       name: TOOL_NAME,
       description: [
+        'For /handoff or a request to choose a previous chat, action="list" lists all unarchived',
+        'chats with fixed numbers. When the user explicitly says continue number N, use',
+        'action="choose", selection="N" (and the displayed snapshotId when available). Do not',
+        'call list again before choosing: choose reads the saved snapshot for the current chat.',
+        'A choose result contains an inline prompt to continue directly in this current chat;',
+        'do not send another followup, open a new chat, or call complete for that selection.',
         'Record a structured session handoff before this conversation reaches the upstream',
         'per-session request limit. Use action="status" to read the counters, action="prepare"',
         'with a complete summary to store it, and action="complete" to create the continuation',
@@ -1151,7 +1168,9 @@ class HandoffHub {
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['status', 'prepare', 'complete'] },
+          action: { type: 'string', enum: ['list', 'choose', 'status', 'prepare', 'complete'] },
+          selection: { type: 'string', description: 'The positive numbered source explicitly selected by the user from the saved list.' },
+          snapshotId: { type: 'string', description: 'Optional fixed snapshot ID returned by list in this receiving chat.' },
           automatic: { type: 'boolean', description: 'Optional: enable or disable the automatic xinchi handoff.' },
           summary: { type: 'string', description: 'Complete structured handoff summary (markdown).' },
           note: { type: 'string', description: 'Optional short operator note.' },
@@ -1171,6 +1190,7 @@ class HandoffHub {
         const requested = typeof args?.action === 'string' ? args.action : 'status'
         const action = requested === 'complete' ? 'start' : requested
         try {
+          if (action === 'choose') return await this.selectionService().choose(session, { selection: args.selection, snapshotId: args.snapshotId, deliver: false })
           const result = await this.action(action, session, {
             summary: args?.summary,
             note: args?.note,
