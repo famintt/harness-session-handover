@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const LOG_ID = /(?:^|-)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i
 const LINE_BYTES = 2 * 1024 * 1024
 const INDEX_BYTES = 16 * 1024 * 1024
 const SUMMARY_CHARS = 20000
@@ -94,7 +95,45 @@ async function indexRows(codexHome) {
 
 export async function listLocalChats({ codexHome, limit = 40 } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error('limit must be an integer from 1 to 200')
-  return (await indexRows(home(codexHome))).sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')).slice(0, limit)
+  const root = home(codexHome)
+  const rows = await indexRows(root)
+  if (!rows.length) return []
+  const { active, archived } = await localLogMembership(root, new Set(rows.map(row => row.id)))
+  // The name index retains archived/deleted IDs. Only list chats backed by an
+  // active local log; an ambiguous ID in both locations stays hidden.
+  return rows.filter(row => active.has(row.id) && !archived.has(row.id))
+    .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')).slice(0, limit)
+}
+
+async function localLogMembership(codexHome, indexedIds) {
+  const active = new Set()
+  const archived = new Set()
+  let entries = 0
+  for (const [name, ids] of [['sessions', active], ['archived_sessions', archived]]) {
+    const top = path.join(codexHome, name)
+    try {
+      const stat = await fs.promises.lstat(top)
+      if (!stat.isDirectory() || stat.isSymbolicLink()) continue
+    } catch (error) { if (error.code === 'ENOENT') continue; throw error }
+    const queue = [top]
+    while (queue.length) {
+      const directory = queue.pop()
+      let reader
+      try { reader = await fs.promises.opendir(directory) }
+      catch (error) { if (error.code === 'ENOENT') continue; throw error }
+      for await (const entry of reader) {
+        if (++entries > 250000) throw new Error('Too many local session entries; choose a narrower Codex home')
+        if (entry.isSymbolicLink()) continue
+        if (entry.isDirectory()) queue.push(path.join(directory, entry.name))
+        else if (entry.isFile()) {
+          const match = LOG_ID.exec(entry.name)
+          const threadId = match?.[1].toLowerCase()
+          if (threadId && indexedIds.has(threadId)) ids.add(threadId)
+        }
+      }
+    }
+  }
+  return { active, archived }
 }
 
 async function candidates(codexHome, threadId) {

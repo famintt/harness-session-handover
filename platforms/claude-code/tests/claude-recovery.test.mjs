@@ -221,3 +221,27 @@ test('recovery summary redacts and bounds warning text before it enters saved ha
   const warning = summary.slice(summary.indexOf('读取提示：') + '读取提示：'.length)
   assert.ok(warning.length <= 1000)
 })
+
+
+test('a configured Claude home directory alias resolves local chats without weakening containment', async t => {
+  const f = setup(t)
+  const alias = path.join(f.root, 'claude-home-alias')
+  fs.symlinkSync(f.claudeHome, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  const listed = await listClaudeChats({ claudeHome: alias })
+  assert.deepEqual(listed.map(chat => chat.id), [ID])
+  const source = await readClaudeChat({ sessionId: ID, claudeHome: alias })
+  assert.equal(source.logPath, await fs.promises.realpath(f.file))
+  assert.equal(source.cwd, f.root)
+  assert.match(source.summary, /original export feature/)
+})
+
+test('canonical Claude home still excludes a project linked outside the projects directory', async t => {
+  const f = setup(t)
+  const external = path.join(f.root, 'outside-project')
+  fs.mkdirSync(external)
+  fs.writeFileSync(path.join(external, OTHER + '.jsonl'), JSON.stringify(f.row('user', 'Outside project must not be selectable', { sessionId: OTHER })) + '\n')
+  fs.symlinkSync(external, path.join(f.claudeHome, 'projects', 'external-link'), process.platform === 'win32' ? 'junction' : 'dir')
+  const listed = await listClaudeChats({ claudeHome: f.claudeHome })
+  assert.deepEqual(listed.map(chat => chat.id), [ID])
+  await assert.rejects(readClaudeChat({ sessionId: OTHER, claudeHome: f.claudeHome }), /找不到/)
+})

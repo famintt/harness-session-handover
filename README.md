@@ -41,7 +41,7 @@ codex plugin add harness-session-handover@harness-session-handover
 只保存进度，不开新聊天
 ```
 
-**旧模型已经无响应时**，打开“Harness session handover”面板，核对或选择来源聊天，填写可选备注，再点“交接并新开聊天”。此入口直接读取本地记录，不要求旧模型先回复。面板也有“仅保存交接”；宿主不支持创建新聊天时，仍可保存文档。
+**旧模型已经无响应时**，打开“Harness session handover”面板，核对或选择未归档的来源聊天，填写可选备注，再点“交接并新开聊天”。此入口直接读取本地记录，不要求旧模型先回复。面板也有“仅保存交接”；宿主不支持创建新聊天时，仍可保存文档。
 
 ## Claude Code：独立恢复面板
 

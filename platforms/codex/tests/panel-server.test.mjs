@@ -34,6 +34,26 @@ test('native metadata identifies source; global entry requires explicit selectio
   assert.equal((await service.status({globalView:true,sourceThreadId:source},{threadId:'wrong'})).source.id,source)
   assert.equal((await service.status({}, {threadId:'no-local-log'})).source,null)
 })
+test('panel picker hides archived index entries while explicit archived source recovery remains available',async t=>{
+  const {service,codexHome,root}=fixture(t)
+  const archived='22222222-2222-4222-8222-222222222222'
+  const archivedDir=path.join(codexHome,'archived_sessions')
+  fs.mkdirSync(archivedDir)
+  fs.writeFileSync(path.join(archivedDir,`${archived}.jsonl`),[
+    {type:'session_meta',payload:{id:archived,cwd:root}},
+    {type:'event_msg',payload:{type:'user_message',message:'A saved archived task'}},
+  ].map(row=>JSON.stringify(row)).join('\n')+'\n')
+  fs.appendFileSync(path.join(codexHome,'session_index.jsonl'),JSON.stringify({id:archived,thread_name:'Archived task',updated_at:'2026-12-08T10:00:00Z'})+'\n')
+  const status=await service.status({globalView:true})
+  assert.deepEqual(status.chats.map(chat=>chat.id),[source])
+  const explicit=await service.status({globalView:true,sourceThreadId:archived})
+  assert.equal(explicit.source.id,archived)
+  assert.deepEqual(explicit.chats.map(chat=>chat.id),[source])
+  const saved=await service.prepare({sourceThreadId:archived})
+  assert.match(saved.summary,/A saved archived task/)
+  assert.equal(saved.phase,'prepared')
+})
+
 test('fresh local extraction and maximum note fit durable limit',async t=>{
   const {service}=fixture(t)
   const record=await service.prepare({note:'备'.repeat(2000)},{threadId:source})

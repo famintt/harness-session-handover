@@ -26,18 +26,22 @@ export async function* readJsonLines(file, warning) {
   if (!oversized && pending.length) { const row = decode(pending); if (row) yield row }
 }
 async function files(home) {
-  const root = path.join(rootDir(home), 'projects')
-  let directories
-  try { directories = await fs.promises.readdir(root, { withFileTypes: true }) } catch (e) { if (e.code === 'ENOENT') return []; throw e }
+  let root, directories
+  // Resolve the configured root with the same API used for descendants. On
+  // Windows, a short path or junction may otherwise differ from their realpath.
+  try {
+    root = await fs.promises.realpath(path.join(rootDir(home), 'projects'))
+    directories = await fs.promises.readdir(root, { withFileTypes: true })
+  } catch (e) { if (e.code === 'ENOENT') return []; throw e }
   const result = []
   for (const directory of directories) {
     if (!directory.isDirectory() || directory.isSymbolicLink()) continue
-    const folder = path.join(root, directory.name)
-    if (!inside(root, await fs.promises.realpath(folder))) continue
+    const folder = await fs.promises.realpath(path.join(root, directory.name))
+    if (!inside(root, folder)) continue
     for (const entry of await fs.promises.readdir(folder, { withFileTypes: true })) {
       if (!entry.isFile() || entry.isSymbolicLink() || !entry.name.endsWith('.jsonl') || !UUID.test(entry.name.slice(0, -6))) continue
-      const file = path.join(folder, entry.name)
-      if (!inside(root, await fs.promises.realpath(file))) continue
+      const file = await fs.promises.realpath(path.join(folder, entry.name))
+      if (!inside(root, file)) continue
       result.push({ id: entry.name.slice(0, -6).toLowerCase(), file, modified: (await fs.promises.stat(file)).mtimeMs })
     }
   }

@@ -91,7 +91,7 @@
         const durable = state.attempt || state.latest;
         if (HELD.has(durable?.phase)) this.held = durable;
         try {const local = JSON.parse(this.storage?.getItem(this.key()) || 'null');if(local && HELD.has(local.phase)) this.held = this.held || local;} catch {}
-        if (!this.source) this.setFeedback('请选择交接来源','当前界面未提供聊天身份。请明确选择要恢复的聊天。');
+        if (!this.source) this.setFeedback('请选择交接来源','当前界面未提供聊天身份。列表仅显示本机未归档的聊天，请选择要恢复的聊天。');
         else if (this.held) this.showHeld();
         else if (!supportsLaunch(this.capabilities)) this.setFeedback('当前界面暂不支持直接新开聊天','仍可保存交接文档。新开聊天按钮需要宿主开放新聊天能力。');
         else this.setFeedback('可以交接','点击后会重新读取最新本地记录，保存进度并发到一个新聊天。');

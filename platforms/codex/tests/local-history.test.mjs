@@ -43,6 +43,7 @@ test('uses response messages once when event messages mirror them', async t => {
 
 test('falls back to event messages and reads archived logs', async t => {
   const { root } = setup(t, [event('user_message', 'Need a report'), event('agent_message', 'Drafted report')], { archived: true })
+  assert.deepEqual(await listLocalChats({ codexHome: root }), [])
   const result = await readLocalChat({ codexHome: root, threadId: CHAT })
   assert.match(result.summary, /Need a report/)
   assert.equal(result.stats.userMessages, 1)
@@ -102,6 +103,7 @@ test('rejects ID traversal and metadata mismatch rather than selecting another c
 
 test('listing deduplicates index updates and sorts titles by most recent update', async t => {
   const { root } = setup(t)
+  fs.writeFileSync(path.join(root, 'sessions', `${OTHER}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id: OTHER, cwd: root } }) + '\n')
   fs.appendFileSync(path.join(root, 'session_index.jsonl'), [
     { id: OTHER, thread_name: 'Other', updated_at: '2026-12-07T10:31:00Z' },
     { id: CHAT, thread_name: 'Updated title', updated_at: '2026-12-07T10:32:00Z' },
@@ -111,6 +113,43 @@ test('listing deduplicates index updates and sorts titles by most recent update'
   assert.deepEqual(result.map(x => x.id), [CHAT, OTHER])
   assert.equal(result[0].title, 'Updated title')
   await assert.rejects(listLocalChats({ codexHome: root, limit: 1000 }), /limit/)
+})
+
+test('picker excludes archived and missing logs before applying its limit despite stale index updates', async t => {
+  const { root, log } = setup(t)
+  const missing = '01a2500c-3333-7441-9ebe-6bd97601c345'
+  const archivedDir = path.join(root, 'archived_sessions', '2026', '12', '08')
+  fs.mkdirSync(archivedDir, { recursive: true })
+  const archivedLog = path.join(archivedDir, `rollout-2026-12-08-${OTHER.toUpperCase()}.jsonl`)
+  fs.writeFileSync(archivedLog, JSON.stringify({ type: 'session_meta', payload: { id: OTHER, cwd: root } }) + '\n')
+  fs.appendFileSync(path.join(root, 'session_index.jsonl'), [
+    { id: OTHER, thread_name: 'An ordinary title', updated_at: '2026-12-08T10:31:00Z' },
+    { id: missing, thread_name: 'No local record', updated_at: '2026-12-08T10:32:00Z' },
+    { id: CHAT, thread_name: 'Archived is just part of this active title', updated_at: '2026-12-07T10:32:00Z' },
+    { id: OTHER.toUpperCase(), thread_name: 'Later rename of archived chat', updated_at: '2026-12-08T11:00:00Z' },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n')
+  const before = fs.readFileSync(archivedLog, 'utf8')
+  const result = await listLocalChats({ codexHome: root, limit: 1 })
+  assert.deepEqual(result.map(row => row.id), [CHAT])
+  assert.equal(result[0].title, 'Archived is just part of this active title')
+  assert.equal(fs.readFileSync(archivedLog, 'utf8'), before)
+  assert.ok(fs.existsSync(log))
+  assert.equal((await readLocalChat({ codexHome: root, threadId: OTHER })).id, OTHER)
+})
+
+test('duplicate log identities stay hidden while archived and reappear after unarchiving', async t => {
+  const { root, log } = setup(t)
+  const archivedDir = path.join(root, 'archived_sessions')
+  fs.mkdirSync(archivedDir)
+  const archivedLog = path.join(archivedDir, `${CHAT.toUpperCase()}.jsonl`)
+  fs.copyFileSync(log, archivedLog)
+  // A newer active copy does not override an archived copy by timestamp.
+  fs.utimesSync(log, new Date('2030-01-01'), new Date('2030-01-01'))
+  assert.deepEqual(await listLocalChats({ codexHome: root }), [])
+  fs.unlinkSync(log)
+  assert.deepEqual(await listLocalChats({ codexHome: root }), [])
+  fs.renameSync(archivedLog, log)
+  assert.deepEqual((await listLocalChats({ codexHome: root })).map(row => row.id), [CHAT])
 })
 
 test('repeated user requests separated by assistant messages remain counted', async t => {

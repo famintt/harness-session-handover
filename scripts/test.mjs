@@ -14,5 +14,5 @@ for (const platform of platforms) {
   console.log(`\nTesting ${platform}`);
   const result = spawnSync(process.execPath, ['--test', ...tests.map(name => `tests/${name}`)], { cwd, stdio: 'inherit' });
   if (result.error) throw result.error;
-  if (result.status !== 0) process.exit(result.status || 1);
+  if (result.status !== 0) process.exitCode = result.status || 1;
 }
