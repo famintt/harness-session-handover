@@ -1,0 +1,17 @@
+{
+  "name": "harness-session-handover",
+  "version": "1.3.0",
+  "description": "Harness session handover：从本地记录保存摘要，在 VS Code 预填新聊天提示或启动独立交互终端。",
+  "author": {
+    "name": "famintt"
+  },
+  "homepage": "https://github.com/famintt/harness-session-handover",
+  "repository": "https://github.com/famintt/harness-session-handover",
+  "license": "MIT",
+  "keywords": [
+    "session",
+    "handoff",
+    "recovery",
+    "claude-code"
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "harness-session-handover",
+  "version": "1.3.0",
+  "description": "会话交接面板：模型卡住时，点击按钮从本地记录恢复，在新聊天接着做。",
+  "extensions": {
+    "com.openai": {
+      "hooks": "./integrations/codex/hooks.json",
+      "interface": {
+        "displayName": "Harness session handover",
+        "shortDescription": "模型无响应时，点击面板按钮在新聊天继续",
+        "longDescription": "通过本地记录生成交接内容，不依赖旧模型回复。支持聊天侧边面板和全局入口、保存摘要、新开聊天续接。",
+        "category": "Productivity",
+        "brandColor": "#cb7b49"
+      }
+    }
+  },
+  "author": {
+    "name": "famintt",
+    "url": "https://github.com/famintt"
+  },
+  "homepage": "https://github.com/famintt/harness-session-handover",
+  "repository": "https://github.com/famintt/harness-session-handover",
+  "license": "MIT",
+  "keywords": [
+    "codex",
+    "handoff",
+    "session",
+    "recovery"
+  ]
+}

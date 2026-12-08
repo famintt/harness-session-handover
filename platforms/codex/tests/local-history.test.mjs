@@ -1,0 +1,119 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { listLocalChats, readLocalChat } from '../shared/local-history.mjs'
+
+const CHAT = '01a2500c-11e7-7441-9ebe-6bd97601c345'
+const OTHER = '01a2500c-2222-7441-9ebe-6bd97601c345'
+function setup(t, rows = [], { archived = false, metadataId = CHAT } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-history-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const directory = path.join(root, archived ? 'archived_sessions' : 'sessions', '2026', '12', '07')
+  fs.mkdirSync(directory, { recursive: true })
+  const log = path.join(directory, `rollout-2026-12-07T10-28-18-${CHAT}.jsonl`)
+  const meta = { type: 'session_meta', payload: { id: metadataId, cwd: root } }
+  fs.writeFileSync(log, [meta, ...rows].map(item => JSON.stringify(item)).join('\n') + '\n')
+  fs.writeFileSync(path.join(root, 'session_index.jsonl'), JSON.stringify({ id: CHAT, thread_name: '交接测试', updated_at: '2026-12-07T10:30:00Z' }) + '\n')
+  return { root, log }
+}
+const message = (role, text, timestamp = '2026-12-07T10:30:00Z') => ({ type: 'response_item', timestamp, payload: { type: 'message', role, content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }] } })
+const event = (type, message) => ({ type: 'event_msg', payload: { type, message } })
+
+test('extracts first objective and latest correction from a verified current chat', async t => {
+  const { root, log } = setup(t, [message('user', 'Make a recovery button'), message('assistant', 'Added command workflow'), message('user', 'Correction: a real sidebar button, no old model request')])
+  const result = await readLocalChat({ codexHome: root, threadId: CHAT })
+  assert.equal(result.id, CHAT)
+  assert.equal(result.cwd, root)
+  assert.equal(result.logPath, log)
+  assert.match(result.summary, /Make a recovery button/)
+  assert.match(result.summary, /Correction: a real sidebar button/)
+  assert.match(result.summary, /无需旧模型响应/)
+  assert.deepEqual(result.stats, { userMessages: 2, assistantMessages: 1, toolCalls: 0, contextPercent: null })
+})
+
+test('uses response messages once when event messages mirror them', async t => {
+  const { root } = setup(t, [message('user', 'hello'), event('user_message', 'hello'), message('assistant', 'done'), event('agent_message', 'done')])
+  const result = await readLocalChat({ codexHome: root, threadId: CHAT })
+  assert.equal(result.stats.userMessages, 1)
+  assert.equal(result.stats.assistantMessages, 1)
+})
+
+test('falls back to event messages and reads archived logs', async t => {
+  const { root } = setup(t, [event('user_message', 'Need a report'), event('agent_message', 'Drafted report')], { archived: true })
+  const result = await readLocalChat({ codexHome: root, threadId: CHAT })
+  assert.match(result.summary, /Need a report/)
+  assert.equal(result.stats.userMessages, 1)
+})
+
+test('ignores malformed tail and oversized lines while retaining later valid progress', async t => {
+  const { root, log } = setup(t, [message('user', 'Original task')])
+  fs.appendFileSync(log, JSON.stringify(message('assistant', 'x'.repeat(2 * 1024 * 1024 + 50))) + '\n')
+  fs.appendFileSync(log, JSON.stringify(message('user', 'Latest required fix')) + '\n{"incomplete":')
+  const result = await readLocalChat({ codexHome: root, threadId: CHAT })
+  assert.match(result.summary, /Latest required fix/)
+  assert.ok(result.warnings.some(x => x.includes('不完整')))
+  assert.ok(result.warnings.some(x => x.includes('2 MiB')))
+})
+
+test('limits total summary, retains recent corrections, and includes compacted state', async t => {
+  const rows = [message('user', 'Initial objective')]
+  for (let i = 0; i < 25; i++) rows.push(message(i % 2 ? 'assistant' : 'user', `${i} ${'Long details '.repeat(3000)}`))
+  rows.push({ type: 'compacted', payload: { message: 'Previously verified milestone' } }, message('user', 'LATEST: only add the sidebar button'))
+  const { root } = setup(t, rows)
+  const result = await readLocalChat({ codexHome: root, threadId: CHAT })
+  assert.ok(result.summary.length <= 20000)
+  assert.match(result.summary, /Initial objective/)
+  assert.match(result.summary, /LATEST: only add the sidebar button/)
+  assert.match(result.summary, /Previously verified milestone/)
+})
+
+test('excludes reasoning, host environment metadata, raw arguments and common credential formats', async t => {
+  const { root } = setup(t, [message('user', '<environment_context>host metadata</environment_context>'), message('user', 'Real objective'),
+    { type: 'response_item', payload: { type: 'reasoning', summary: 'private reasoning' } },
+    { type: 'response_item', payload: { type: 'message', role: 'assistant', channel: 'analysis', content: [{ type: 'output_text', text: 'hidden analysis' }] } },
+    { type: 'response_item', payload: { type: 'function_call', name: 'test_tool', call_id: 'a', arguments: 'raw tool secrets' } },
+    { type: 'response_item', payload: { type: 'function_call_output', call_id: 'a', output: 'passed; api_key="example-secret-value"; Bearer abcdefghijklmnop' } },
+    message('assistant', 'sk-abcdefghijklmnopqrstuv passed'),
+  ])
+  fs.writeFileSync(path.join(root, 'auth.json'), 'AUTH_DO_NOT_READ')
+  fs.writeFileSync(path.join(root, 'config.toml'), 'CONFIG_DO_NOT_READ')
+  const result = await readLocalChat({ codexHome: root, threadId: CHAT })
+  assert.doesNotMatch(result.summary, /host metadata|private reasoning|hidden analysis|raw tool secrets|example-secret-value|abcdefghijklmnop|AUTH_DO_NOT_READ|CONFIG_DO_NOT_READ/)
+  assert.match(result.summary, /Real objective/)
+  assert.equal(result.stats.toolCalls, 1)
+})
+
+test('uses last input token usage rather than accumulated totals for context percentage', async t => {
+  const { root } = setup(t, [{ type: 'event_msg', timestamp: '2026-12-07T10:20:00Z', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 9000000 }, last_token_usage: { input_tokens: 250 }, model_context_window: 1000 } } }])
+  const result = await readLocalChat({ codexHome: root, threadId: CHAT })
+  assert.equal(result.stats.contextPercent, 25)
+  assert.ok(result.warnings.some(x => x.includes('不是实时读数')))
+})
+
+test('rejects ID traversal and metadata mismatch rather than selecting another chat', async t => {
+  const { root } = setup(t, [message('user', 'wrong chat')], { metadataId: OTHER })
+  await assert.rejects(readLocalChat({ codexHome: root, threadId: '../auth' }), /valid local chat ID/)
+  await assert.rejects(readLocalChat({ codexHome: root, threadId: CHAT }), /does not match/)
+  await assert.rejects(readLocalChat({ codexHome: root, threadId: OTHER }), /No local log/)
+})
+
+test('listing deduplicates index updates and sorts titles by most recent update', async t => {
+  const { root } = setup(t)
+  fs.appendFileSync(path.join(root, 'session_index.jsonl'), [
+    { id: OTHER, thread_name: 'Other', updated_at: '2026-12-07T10:31:00Z' },
+    { id: CHAT, thread_name: 'Updated title', updated_at: '2026-12-07T10:32:00Z' },
+    { id: '../auth', thread_name: 'bad', updated_at: '2026-12-07' },
+  ].map(x => JSON.stringify(x)).join('\n') + '\n{"partial":')
+  const result = await listLocalChats({ codexHome: root, limit: 2 })
+  assert.deepEqual(result.map(x => x.id), [CHAT, OTHER])
+  assert.equal(result[0].title, 'Updated title')
+  await assert.rejects(listLocalChats({ codexHome: root, limit: 1000 }), /limit/)
+})
+
+test('repeated user requests separated by assistant messages remain counted', async t => {
+  const { root } = setup(t, [message('user', 'continue'), message('assistant', 'step 1'), message('user', 'continue')])
+  const result = await readLocalChat({ codexHome: root, threadId: CHAT })
+  assert.equal(result.stats.userMessages, 2)
+})

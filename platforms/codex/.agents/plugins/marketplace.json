@@ -1,0 +1,20 @@
+{
+  "name": "harness-session-handover",
+  "interface": {
+    "displayName": "Harness session handover"
+  },
+  "plugins": [
+    {
+      "name": "harness-session-handover",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

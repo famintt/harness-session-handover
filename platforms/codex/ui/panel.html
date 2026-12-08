@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Harness session handover</title>
+  <style>
+    :root{color-scheme:dark;--bg:#292723;--card:#211f1c;--text:#f3f0ea;--muted:#aaa59b;--line:#4b4740;--accent:#cb7b49;--accent-text:#1c130c;--error:#f2a49b;--ok:#c5d9b5;font-family:var(--font-sans,system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif)}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-size:14px;line-height:1.55}.panel{max-width:760px;margin:0 auto;padding:22px 20px 26px}h1{font-size:20px;line-height:1.3;margin:0;font-weight:650;letter-spacing:.02em}.heading{display:flex;align-items:center;gap:10px}.symbol{font-size:24px;font-weight:400;color:#ded8cb}.intro{color:var(--muted);margin:9px 0 23px;font-size:13px}.label{display:block;color:var(--muted);font-size:12px;margin-bottom:7px}.source-title{font-size:16px;font-weight:600;overflow-wrap:anywhere}.source-id,.path{font-family:ui-monospace,Consolas,monospace;color:var(--muted);font-size:11px;overflow-wrap:anywhere}.source-id{margin-top:5px}.source{padding-bottom:19px;border-bottom:1px solid var(--line)}select,textarea{width:100%;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--text);font:inherit;padding:10px 12px}select{margin-top:10px}textarea{min-height:86px;resize:vertical}textarea::placeholder{color:#807b72}textarea:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:18px 0}.stat .value{font-size:21px;line-height:1.2;font-variant-numeric:tabular-nums;font-weight:600}.stat .label{margin-bottom:6px}.meter{height:5px;border-radius:9px;overflow:hidden;background:#4a4740;margin-top:10px}.meter>span{display:block;width:0;height:100%;background:#b9b5a3}.small{font-size:12px;color:var(--muted)}.stats-note{margin:-4px 0 19px}.status{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:12px 13px;margin:0 0 18px;overflow-wrap:anywhere}.status[data-tone=error]{border-color:#80544a;color:var(--error)}.status[data-tone=success]{color:var(--ok);border-color:#56634b}.status-title{font-weight:600;margin-bottom:4px}.status-text{font-size:13px;color:inherit;white-space:pre-line}.warning{color:#d9bb91;font-size:12px;white-space:pre-line;margin:9px 0}.note-area{margin-top:18px}.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:17px}button{border:1px solid var(--line);background:var(--card);color:var(--text);padding:11px 12px;border-radius:9px;font:inherit;font-weight:600;cursor:pointer;transition:background .15s}button:hover:not(:disabled){background:#39352f}button.primary{grid-column:1 / -1;background:var(--accent);border-color:var(--accent);color:var(--accent-text);font-size:15px}button.primary:hover:not(:disabled){background:#db8d5c}button:disabled{opacity:.45;cursor:not-allowed}.saved{border-top:1px solid var(--line);margin-top:20px;padding-top:17px}.saved button{padding:7px 10px;font-size:12px;margin-top:10px}.saved .path{user-select:all}.footer{margin:18px 0 0;color:var(--muted);font-size:12px}.hidden,[hidden]{display:none!important}@media(max-width:360px){.panel{padding:17px 14px}.stats{gap:5px}.stat .label{font-size:11px}.stat .value{font-size:19px}}
+  </style>
+</head>
+<body>
+  <main class="panel">
+    <div class="heading"><span class="symbol" aria-hidden="true">⇄</span><h1>Harness session handover</h1></div>
+    <p class="intro">对话太长或模型无响应时，从本地记录接着做。</p>
+    <section class="source" aria-label="交接来源">
+      <span class="label">当前聊天</span>
+      <div class="source-title" id="source-title">正在读取当前聊天…</div>
+      <div class="source-id" id="source-id"></div>
+      <label for="source-select" id="source-select-label" class="small" hidden>请选择要交接的聊天</label>
+      <select id="source-select" aria-label="选择要交接的聊天" hidden><option value="">请选择聊天</option></select>
+    </section>
+    <div class="stats" aria-label="本地记录统计">
+      <div class="stat"><span class="label">对话消息</span><div class="value" id="messages">—</div></div>
+      <div class="stat"><span class="label">工具调用</span><div class="value" id="tools">—</div></div>
+      <div class="stat"><span class="label">上下文</span><div class="value" id="context">—</div><div class="meter"><span id="context-bar"></span></div></div>
+    </div>
+    <p class="stats-note small">上下文为最近一次记录的输入占用，非实时值；“—”表示没有可靠数据。</p>
+    <section class="status" id="status" role="status" aria-live="polite"><div class="status-title" id="status-title">正在连接</div><div class="status-text" id="status-text">连接完成后即可交接。</div></section>
+    <p class="warning" id="warnings" hidden></p>
+    <div class="note-area"><label class="label" for="note">交接备注（可选）</label><textarea id="note" maxlength="2000" placeholder="给接手聊天留一句说明，例如：继续排查最后一个报错。"></textarea></div>
+    <div class="actions"><button type="button" class="primary" id="launch" disabled>交接并新开聊天</button><button type="button" id="save" disabled>仅保存交接</button><button type="button" id="refresh" disabled>刷新</button></div>
+    <section class="saved" id="saved" hidden><span class="label">已保存交接文档</span><div class="path" id="saved-path"></div><button type="button" id="open-file" hidden>打开交接文档</button></section>
+    <p class="footer">直接读取本地记录，无需旧模型回复。原聊天会保留。</p>
+  </main>
+  <!--APP_SCRIPT-->
+</body>
+</html>

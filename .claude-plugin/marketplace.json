@@ -1,0 +1,21 @@
+{
+  "name": "harness-session-handover",
+  "owner": { "name": "famintt" },
+  "metadata": {
+    "description": "Local session recovery and handoff for Claude Code.",
+    "version": "1.3.0"
+  },
+  "plugins": [
+    {
+      "name": "harness-session-handover",
+      "source": "./platforms/claude-code",
+      "description": "保存当前任务进度，通过本地恢复面板或技能在新聊天继续。",
+      "version": "1.3.0",
+      "author": { "name": "famintt" },
+      "homepage": "https://github.com/famintt/harness-session-handover",
+      "repository": "https://github.com/famintt/harness-session-handover",
+      "license": "MIT",
+      "keywords": ["handoff", "session", "recovery"]
+    }
+  ]
+}
