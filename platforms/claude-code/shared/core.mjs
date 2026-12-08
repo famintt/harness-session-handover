@@ -1,6 +1,12 @@
 /** Platform-independent summary, health assessment and delivery state helpers. */
 export const SUMMARY_MAX_CHARS = 20000
 
+export function handoffTitle(id) {
+  const suffix = String(id ?? '').replace(/^handoff-/, '').replace(/[^a-z0-9]/gi, '').slice(0, 12)
+  if (!suffix) throw new Error('handoff title needs an identifier')
+  return `handoff-${suffix}`
+}
+
 /** No implicit provider ceiling: adapters supply an explicit scoped count and policy. */
 export function assessRequests(input = {}) {
   const { requests, limits = {}, contextTokens, contextWindow, hasSummary } = input
@@ -70,9 +76,15 @@ export function buildSummary(input = {}) {
   return truncate(prefix + truncate(progress, Math.max(0, cap - prefix.length - footer.length)) + footer, cap)
 }
 
+export function continuationTitle(record) {
+  return handoffTitle(record.requestId)
+}
+
 export function buildContinuationPrompt(record) {
   return [
-    `# Continuation (handoff-request: ${record.requestId})`, '',
+    continuationTitle(record), '',
+    `Use only ${continuationTitle(record)} as this chat's title. If the host offers a rename tool, set that exact title.`, '',
+    `Continuation (handoff-request: ${record.requestId})`, '',
     ...(record.goalPath ? [`Complete original request: ${record.goalPath}. Read this file before continuing; the excerpt may omit constraints.`, ''] : []),
     ...(record.summaryPath ? [`Saved handoff document: ${record.summaryPath}`, ''] : []),
     record.summary ?? '(summary missing)', '', '---',

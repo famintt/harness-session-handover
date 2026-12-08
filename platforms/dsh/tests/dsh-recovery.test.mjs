@@ -9,6 +9,7 @@ function setup(t, options = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-recovery-'))
   t.after(() => fs.rmSync(root,{recursive:true,force:true}))
   const calls = []
+  const titles = []
   const source = {id:'source',header:{cwd:root},snapshotEvents:()=>[],deriveMessages:()=>[]}
   const sessions = new Map([[source.id,source]])
   const agents = new Map([[source.id,{
@@ -20,17 +21,76 @@ function setup(t, options = {}) {
     agents:{get:id=>agents.get(id),create:async ({sessionId})=>{
       calls.push('create')
       if(options.failCreate)throw new Error('creation response lost')
-      const session={id:sessionId,header:{cwd:root},snapshotEvents:()=>[]}
+      const session={id:sessionId,header:{cwd:root},snapshotEvents:()=>[],append:(type,data)=>titles.push({sessionId,type,...data})}
       const agent={session,followup:message=>calls.push({prompt:message.content[0].text})}
       sessions.set(sessionId,session);agents.set(sessionId,agent)
       return {agent}
     }},
     sessions:{get:id=>sessions.get(id)},
+    get:name=>name==='sessionTitle' && options.titleService!==false ? {rename:(session,title)=>{
+      if(options.failTitle)throw new Error('title unavailable')
+      titles.push({sessionId:session.id,title})
+    }} : undefined,
   }
   const hub=new HandoffHub(ctx,{recoveryTimeoutMs:options.timeoutMs??100})
   hub.dir=root;hub.stateFile=path.join(root,'state.json')
-  return {hub,source,calls,root}
+  return {hub,source,calls,titles,root}
 }
+
+test('bare /handoff saves final source events and continues once with the short receiving title',async t=>{
+  let completed=false
+  const {hub,source,calls,titles}=setup(t,{whenIdle:async()=>{calls.push('idle');completed=true}})
+  source.deriveMessages=()=>[{role:'user',content:'ORIGINAL GOAL'},...(completed?[{role:'assistant',content:'FINAL RESULT'}]:[])]
+  const command=hub.commandDefinition()
+  assert.equal(command.name,'handoff')
+  const response=await command.handler({agent:{session:source},rawInput:''})
+  assert.equal(response.kind,'success')
+  const result=JSON.parse(response.text)
+  assert.equal(result.phase,'prompted')
+  assert.deepEqual(calls.slice(0,3),['cancel','idle','create'])
+  const record=hub.records.get(source.id)
+  const title=`handoff-${record.requestId.replaceAll('-','').slice(0,12)}`
+  assert.deepEqual(titles,[{sessionId:result.targetSessionId,title}])
+  const prompt=calls.find(x=>typeof x==='object').prompt
+  assert.equal(prompt.split('\n')[0],title)
+  assert.ok(prompt.includes(`handoff-request: ${record.requestId}`))
+  assert.match(prompt,/ORIGINAL GOAL/)
+  assert.match(prompt,/FINAL RESULT/)
+  await command.handler({agent:{session:source},rawInput:'  '})
+  assert.equal(calls.filter(x=>x==='create').length,1)
+  assert.equal(titles.length,1)
+})
+
+test('/handoff status stays read-only and unknown subcommands cannot start a handoff',async t=>{
+  const {hub,source,calls,titles}=setup(t)
+  const command=hub.commandDefinition()
+  assert.equal((await command.handler({agent:{session:source},rawInput:'status'})).kind,'success')
+  const bad=await command.handler({agent:{session:source},rawInput:'staus'})
+  assert.equal(bad.kind,'error')
+  assert.match(JSON.parse(bad.text).error,/Unknown handoff action/)
+  assert.deepEqual(calls,[])
+  assert.deepEqual(titles,[])
+})
+
+test('hosts without a title service pin the target through the public session/title event',async t=>{
+  const {hub,source,titles}=setup(t,{titleService:false})
+  const result=await hub.action('recover',source)
+  assert.equal(result.ok,true)
+  assert.deepEqual(titles,[{sessionId:result.targetSessionId,type:'session/title',title:hub.continuationPrompt(hub.records.get(source.id)).split('\n')[0],messageSeqs:[],source:{kind:'user'}}])
+})
+
+test('a title-service failure uses the event fallback and preserves the receiving identity',async t=>{
+  const {hub,source,calls,titles}=setup(t,{failTitle:true})
+  const result=await hub.action('recover',source)
+  assert.equal(result.phase,'prompted')
+  assert.match(calls.find(x=>typeof x==='object').prompt,/^handoff-[a-f0-9]{12}\n/)
+  assert.equal(titles.length,1)
+  assert.equal(titles[0].type,'session/title')
+  assert.equal(titles[0].sessionId,result.targetSessionId)
+  const repeated=await hub.action('recover',source)
+  assert.equal(repeated.targetSessionId,result.targetSessionId)
+  assert.equal(calls.filter(x=>x==='create').length,1)
+})
 
 test('manual recovery saves locally, stops the old run, and creates exactly one receiving session',async t=>{
   const {hub,source,calls}=setup(t)

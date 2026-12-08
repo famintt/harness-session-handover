@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { SUMMARY_MAX_CHARS, truncate } from './core.mjs'
+import { SUMMARY_MAX_CHARS } from './core.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const PHASES = new Set(['prepared', 'launching', 'queued', 'accepted', 'delivered', 'uncertain'])
@@ -43,7 +43,8 @@ export function defaultDesktopStateDir() {
 
 export function desktopPrompt({ token, cwd, summary, summaryPath }) {
   return [
-    `继续先前工作的交接记录：${token}`, '',
+    token, '',
+    `新聊天的标题只用 ${token}；若宿主提供重命名工具，请将当前接手聊天设置为这个标题。`, '',
     `原工作目录：${cwd}`,
     `交接文档：${summaryPath}`, '',
     '请在上面的原工作目录继续任务；新聊天默认目录可能不同。先遵循该目录适用的工作区指令。',
@@ -112,8 +113,8 @@ export async function prepareDesktop(store, input) {
   const cwd = directory(input.cwd, 'working directory', { absolute: true })
   if (!fs.statSync(cwd).isDirectory()) throw new Error('working directory must exist and be a directory')
   const sourceSessionId = input.sourceSessionId == null ? null : identifier(input.sourceSessionId, 'source session ID')
-  const title = input.title === undefined ? `继续：${truncate(path.basename(cwd) || '工作', 160)}` : input.title
-  if (typeof title !== 'string' || !title.trim() || title.length > 200 || /[\x00-\x1f\x7f]/.test(title)) throw new Error('title must contain 1–200 characters on one line')
+  const sourceTitle = input.title === undefined ? null : input.title
+  if (sourceTitle !== null && (typeof sourceTitle !== 'string' || !sourceTitle.trim() || sourceTitle.length > 200 || /[\x00-\x1f\x7f]/.test(sourceTitle))) throw new Error('title must contain 1–200 characters on one line')
   const id = randomUUID()
   return store.locked(id, async () => {
     const summaryPath = store.file(id, 'md')
@@ -121,7 +122,7 @@ export async function prepareDesktop(store, input) {
     const token = `handoff-${id.replaceAll('-', '').slice(0, 12)}`
     const prompt = desktopPrompt({ token, cwd, summary: input.summary, summaryPath })
     const record = {
-      version: 1, id, token, title: title.trim(), sourceSessionId, cwd,
+      version: 1, id, token, title: token, sourceTitle: sourceTitle?.trim() ?? null, sourceSessionId, cwd,
       phase: 'prepared', recordPath: store.file(id), summaryPath, promptPath,
       summary: input.summary, prompt,
       targetThreadId: null, targetHostId: null, clientThreadId: null, error: null,

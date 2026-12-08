@@ -1,8 +1,8 @@
 # Harness session handover for Codex
 
-把当前目标、进度与下一步保存下来，在新聊天继续。版本 **1.3.0**，MIT 许可证，Node.js **^22.19.0 或 >=24.0.0**；无需安装 npm 依赖。
+把当前目标、进度与下一步保存下来，在新聊天继续。版本 **1.4.0**，MIT 许可证，Node.js **^22.19.0 或 >=24.0.0**；无需安装 npm 依赖。
 
-- **旧模型仍可响应**：说“交接继续”，由技能整理摘要并创建、打开一个新的桌面聊天。
+- **旧模型仍可响应**：使用 `handoff` 技能或说“交接继续”，由技能整理摘要并创建、打开一个新的桌面聊天；Codex CLI 中输入 `$handoff`，也可通过 `/skills` 选择。
 - **旧模型已卡住**：打开“Harness session handover”面板，直接读取本机已保存的聊天记录，再保存并请求新开聊天。
 - **只想备份**：说“只保存进度，不开新聊天”，或在面板点击“仅保存交接”。
 
@@ -15,7 +15,7 @@
 使用支持 `codex plugin` 子命令的 Codex CLI。命令已按 `codex-cli 0.174.0-alpha.17` 的帮助和隔离本地安装流程核对：
 
 ```sh
-codex plugin marketplace add famintt/harness-session-handover --ref v1.3.0
+codex plugin marketplace add famintt/harness-session-handover --ref v1.4.0
 codex plugin add harness-session-handover@harness-session-handover
 codex plugin list --marketplace harness-session-handover
 ```
@@ -24,7 +24,7 @@ codex plugin list --marketplace harness-session-handover
 
 ### 从 Release ZIP 安装
 
-从 [v1.3.0 Release](https://github.com/famintt/harness-session-handover/releases/tag/v1.3.0) 下载 `harness-session-handover-codex-1.3.0.zip`，解压到固定目录。找到同时包含 `plugin.json`、`mcp.json`、`skills/` 和 `.agents/` 的 `harness-session-handover` 目录，用实际绝对路径替换下面的示例：
+从 [v1.4.0 Release](https://github.com/famintt/harness-session-handover/releases/tag/v1.4.0) 下载 `harness-session-handover-codex-1.4.0.zip`，解压到固定目录。找到同时包含 `plugin.json`、`mcp.json`、`skills/` 和 `.agents/` 的 `harness-session-handover` 目录，用实际绝对路径替换下面的示例：
 
 ```sh
 codex plugin marketplace add "C:/plugins/harness-session-handover"
@@ -47,7 +47,7 @@ codex plugin add harness-session-handover@harness-session-handover
 
 ### 更新当前名称的安装
 
-结束正在运行的交接后再更新。固定到 `v1.3.0` 的 Git 市场不会因为刷新而自动切换到另一个 Release。升级到其他版本时，先在 Releases 中确认目标标签，然后重新配置来源；把下面的 `TARGET_TAG` 替换为那个实际标签：
+结束正在运行的交接后再更新。固定到 `v1.4.0` 的 Git 市场不会因为刷新而自动切换到另一个 Release。升级到其他版本时，先在 Releases 中确认目标标签，然后重新配置来源；把下面的 `TARGET_TAG` 替换为那个实际标签：
 
 ```sh
 codex plugin remove harness-session-handover@harness-session-handover
@@ -69,17 +69,28 @@ codex plugin marketplace remove harness-session-handover
 
 移除插件会删除它的安装缓存，交接文档与 `~/.session-handoff/` 中的回执会保留。不要为重试交接而删除已有回执；先确认是否已经创建接手聊天。
 
-## 自然语言交接
+## 调用 handoff
+
+插件的技能短名称统一为 **`handoff`**。官方 Codex CLI 使用 `$handoff`，或在 `/skills` 中选择 `handoff`；这些入口调用同一技能。
+
+```text
+$handoff
+```
+
+桌面可以选择 `handoff` 技能，或输入“交接继续”。若桌面版本把 `/handoff` 交给助手，技能按同一个请求处理。当前已核对的官方 CLI 没有注册插件裸 `/handoff` 的扩展接口，未知斜杠命令可能在到达助手之前被拦截；本插件不修改宿主、不安装包装器，也不宣称安装后 CLI 可使用 `/handoff`。入口依据见 [官方 Skills 文档](https://developers.openai.com/codex/skills) 和 [CLI 斜杠命令文档](https://developers.openai.com/codex/cli/slash-commands)。
 
 在需要接手的聊天里输入 **“交接继续”** 或 **“换个新聊天继续”**。助手保存原任务目标、约束、工作目录、已完成事项、验证证据和剩余步骤，再通过当前桌面提供的原生工具创建并打开一个新聊天。交接一次只创建一次，新聊天继续原任务。
 
 | 请求 | 行为 |
 | --- | --- |
+| `$handoff` / 选择 `handoff` 技能 | 保存快照并继续；使用当前宿主可用的桌面或 CLI 路径 |
 | `交接继续` | 保存快照，创建并打开新聊天 |
 | `只保存进度，不开新聊天` | 只保存文档 |
 | `继续上次交接` | 查看当前项目的回执；已有目标则打开它，尚未启动才创建 |
 
 本地无项目聊天的新默认目录可能与原目录不同。接手提示会明确原工作目录并要求在那里继续，不复制项目文件到新目录。远程聊天需要匹配同一执行主机的项目；没有匹配目的地时先保存文档。
+
+新交接的标题统一为 `handoff-` 加 12 位记录标识，例如 `handoff-0123456789ab`。接手提示首行就是这个标识；桌面原生创建工具显式使用同一个标题，不再添加“继续先前工作的交接记录”等前缀。面板发送扩展没有已验证的显式标题参数，因此使用同样的首行提示，并要求接手助手在宿主提供重命名工具时设置该标题，最终显示名称仍取决于宿主能力。已有聊天与旧回执不会被批量改名。
 
 ## 面板恢复：不等待旧模型
 
@@ -118,6 +129,8 @@ node bin/handoff.mjs start --record RECORD_ID
 ```
 
 用真实来源 ID 替换 `VERIFIED_SESSION_ID`，用 `prepare` 返回的 ID 替换 `RECORD_ID`。Windows 工作目录可写成 `C:/projects/example`。`prepare` 只保存，`start` 才启动。CLI 记录为每个平台/来源 ID 一条，不会在重复准备时替换旧快照。
+
+Codex CLI 续接会在新的 thread 上调用 `thread/name/set`，将标题设为提示首行的 `handoff-ID` 后再开始工作；结果中的 `titleStatus: applied` 表示命名请求成功。若旧 App Server 明确不支持该方法或尚不能为刚创建的会话命名，续接仍执行一次并返回 `titleStatus: unsupported`，此时标题由宿主生成。其他命名错误会在模型开始工作前停止，已有目标记录用于后续排查，不会重新创建一个目标。
 
 高级选项和状态处理见 [CLI 工作流](skills/handoff/references/cli.md) 与 [Codex 适配器说明](adapters/codex/README.md)。默认 `read-only` + `never`；需要写文件时明确选择适当的已授权权限。只有用户明确要求时才使用 `--auto --max-handoffs N`；`--max-messages` 统计完成的助手消息数，不是供应商请求额度。认证、账户额度和普通限流错误不会自动轮换。
 

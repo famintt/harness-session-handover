@@ -111,6 +111,9 @@ function normalize(options, resolveExecutable = () => null) {
   if (!object(options) || !text(options.cwd) || !text(options.prompt)) {
     throw fault('invalid_options', 'cwd and prompt must be non-empty strings without NUL bytes')
   }
+  if (options.title !== undefined && (!text(options.title) || !options.title.trim() || options.title.length > 200 || /[\x00-\x1f\x7f]/.test(options.title))) {
+    throw fault('invalid_options', 'title must contain 1–200 characters on one line')
+  }
   const supplied = options.route ?? {}
   if (!object(supplied)) throw fault('invalid_options', 'route must be an object')
   const route = { approvalPolicy: 'never', sandbox: 'read-only' }
@@ -248,6 +251,7 @@ export function createCodexAdapter(dependencies = {}) {
     let sessionId = null
     let threadId = null
     let turnId = null
+    let titleStatus
     let route = { approvalPolicy: 'never', sandbox: 'read-only' }
     let options
     let child
@@ -433,6 +437,13 @@ export function createCodexAdapter(dependencies = {}) {
         pending.delete(message.id)
         clear(entry.timer)
         if (object(message.error)) {
+          // Old servers may lack naming or require a rollout from a first turn.
+          // Those explicit compatibility errors must not create another thread.
+          if (entry.method === 'thread/name/set' && (message.error.code === -32601
+              || (message.error.code === -32600 && /(?:unknown (?:variant|method).*thread\/name\/set|no rollout found for thread)/i.test(message.error.message ?? '')))) {
+            entry.resolve({ unsupported: true })
+            return
+          }
           const err = fault('rpc_error', message.error.message ?? 'Codex rejected the request')
           entry.reject(err)
           if (sessionLimit(message.error) && stopIntent?.reason !== 'approval_required') {
@@ -561,7 +572,7 @@ export function createCodexAdapter(dependencies = {}) {
         if (options.signal?.aborted) onAbort()
         sessionTimer = timer(() => stop('error', 'session_timeout'), limits.sessionTimeoutMs)
         if (!outcome) {
-          await rpc('initialize', { clientInfo: { name: 'session_handoff', title: 'Harness session handover', version: '1.3.0' } })
+          await rpc('initialize', { clientInfo: { name: 'session_handoff', title: 'Harness session handover', version: '1.4.0' } })
           send({ method: 'initialized', params: {} })
           const reply = await rpc('thread/start', {
             cwd: options.cwd, approvalPolicy: route.approvalPolicy, sandbox: route.sandbox,
@@ -577,6 +588,10 @@ export function createCodexAdapter(dependencies = {}) {
           }
           route = effectiveRoute(route, reply)
           emit({ kind: 'session', sessionId, threadId, route: { ...route } })
+          if (options.title) {
+            const named = await rpc('thread/name/set', { threadId, name: options.title })
+            titleStatus = named?.unsupported ? 'unsupported' : 'applied'
+          }
           startingTurn = true
           const sandboxPolicy = route.sandbox === 'workspace-write'
             ? { type: 'workspaceWrite', writableRoots: [options.cwd], networkAccess: false }
@@ -604,6 +619,7 @@ export function createCodexAdapter(dependencies = {}) {
     }
     return {
       sessionId, ...outcome, messages, counters, route: { ...route },
+      ...(titleStatus ? { titleStatus } : {}),
       ...(outcome?.outcome === 'error' && !outcome.error ? {
         error: { code: outcome.reason ?? 'adapter_error', message: `Codex run stopped: ${outcome.reason ?? 'unknown'}` },
       } : {}),

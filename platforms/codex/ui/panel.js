@@ -72,7 +72,7 @@
     args() {return {...(this.globalView ? {globalView:true} : {}),...(this.selection ? {sourceThreadId:this.selection} : {})};}
     async initialize() {
       try {
-        const result = await this.rpc.request('ui/initialize', {protocolVersion:'2026-01-26',appInfo:{name:'harness-session-handover',version:'1.3.0'},appCapabilities:{}});
+        const result = await this.rpc.request('ui/initialize', {protocolVersion:'2026-01-26',appInfo:{name:'harness-session-handover',version:'1.4.0'},appCapabilities:{}});
         this.capabilities = result.hostCapabilities || {};
         this.globalView = result.hostContext?.toolInfo?.tool?.name === 'session_handoff_home';
         this.rpc.notify('ui/notifications/initialized');

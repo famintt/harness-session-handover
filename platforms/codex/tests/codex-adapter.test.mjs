@@ -150,6 +150,47 @@ test('omitted budget is disabled and permissions use documented safe local defau
   assert.equal(rigged.child.requests.some((request) => request.method === 'turn/interrupt'), false)
 })
 
+test('sets the handoff title on the new thread before starting model work', async () => {
+  const title = 'handoff-123456789abc'
+  const rigged = rig(proc => proc.wire(completed()), {
+    onOther(request, proc) {
+      assert.equal(request.method, 'thread/name/set')
+      assert.deepEqual(request.params, { threadId: THREAD, name: title })
+      proc.reply(request, {})
+    },
+  })
+  const result = await rigged.run({ ...initial(), title })
+  assert.equal(result.outcome, 'complete')
+  assert.equal(result.titleStatus, 'applied')
+  assert.deepEqual(rigged.child.requests.map(request => request.method), ['initialize', 'initialized', 'thread/start', 'thread/name/set', 'turn/start'])
+})
+
+test('older servers that cannot name a fresh thread still continue once', async () => {
+  for (const error of [
+    { code: -32601, message: 'Method not found' },
+    { code: -32600, message: 'unknown variant `thread/name/set`, expected a supported method' },
+    { code: -32600, message: 'no rollout found for thread thread-fresh' },
+  ]) {
+    const rigged = rig(proc => proc.wire(completed()), {
+      onOther(request, proc) { proc.rpcError(request, error) },
+    })
+    const result = await rigged.run({ ...initial(), title: 'handoff-123456789abc' })
+    assert.equal(result.outcome, 'complete')
+    assert.equal(result.titleStatus, 'unsupported')
+    assert.equal(rigged.child.requests.filter(request => request.method === 'thread/start').length, 1)
+    assert.equal(rigged.child.requests.filter(request => request.method === 'turn/start').length, 1)
+  }
+})
+
+test('naming errors other than a missing method stop before model work', async () => {
+  const rigged = rig(() => assert.fail('a failed rename must not start a turn'), {
+    onOther(request, proc) { proc.rpcError(request, { code: -32000, message: 'Unable to save name' }) },
+  })
+  const result = await rigged.run({ ...initial(), title: 'handoff-123456789abc' })
+  assert.equal(result.outcome, 'error')
+  assert.equal(rigged.child.requests.some(request => request.method === 'turn/start'), false)
+})
+
 test('counts unique observed tool items and completed assistant messages, never deltas/reasoning/retries', async () => {
   const rigged = rig((proc) => {
     proc.wire(itemNotification(item('wrong', 'foreign'), 'item/completed', { threadId: 'foreign-thread' }))
@@ -500,6 +541,7 @@ test('rejects invalid options before spawning', async () => {
     { ...initial(), budget: { maxMessages: -1 } }, { ...initial(), budget: { maxMessages: 1.5 } },
     { ...initial(), route: { sandbox: 'auto-escalate' } }, { ...initial(), prompt: '' },
     { ...initial(), prompt: 'nul\u0000inside' },
+    { ...initial(), title: 'line one\nline two' }, { ...initial(), title: '   ' },
   ]) {
     const rigged = rig()
     assert.equal((await rigged.run(options)).reason, 'invalid_options')

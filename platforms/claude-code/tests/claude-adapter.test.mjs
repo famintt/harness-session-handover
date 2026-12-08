@@ -43,11 +43,12 @@ class FakeChild extends EventEmitter {
   }
 }
 
-function harness(scenario, { limits, platform = 'linux', childOptions } = {}) {
+function harness(scenario, { limits, platform = 'linux', childOptions, supportsName = () => false } = {}) {
   const calls = []
   const children = []
   const runner = createSessionRunner({
     platform,
+    supportsName,
     limits: { timeoutMs: 1000, killGraceMs: 20, cleanupTimeoutMs: 100, ...limits },
     spawn: (command, args, spawnOptions) => {
       const child = new FakeChild(childOptions)
@@ -107,6 +108,20 @@ test('native invocation uses stdin, a new UUID, explicit route, shell:false and 
   assert.deepEqual(got.counters, { modelRequests: null, assistantMessages: 1, toolCalls: 0 })
   assert.deepEqual(got.messages, [{ role: 'user', content: options().prompt }, { role: 'assistant', content: 'Done.' }])
   assertClean(children[0])
+})
+
+test('handoff titles use an explicit name only on a CLI that advertises the option', async () => {
+  for (const supported of [true, false]) {
+    let probes = 0
+    const { runner, calls, children } = harness(child => { child.emitLines([init(), result()]); child.close() }, { supportsName: () => { probes++; return supported } })
+    const prompt = 'handoff-123456789abc\n\nContinue the saved task.'
+    const got = await runner(options({ prompt }))
+    assert.equal(got.outcome, 'complete')
+    assert.equal(probes, 1)
+    assert.equal(calls[0].args.includes('--name'), supported)
+    if (supported) assert.equal(calls[0].args[calls[0].args.indexOf('--name') + 1], 'handoff-123456789abc')
+    assert.equal(children[0].input, prompt)
+  }
 })
 
 test('new ids are generated independently; native turn budget is never a request count', async () => {

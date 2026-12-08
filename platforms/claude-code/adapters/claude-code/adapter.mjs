@@ -2,6 +2,7 @@ import { spawn as spawnProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { TextDecoder } from 'node:util'
+import { supportsSessionName } from '../../shared/claude-options.mjs'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ROUTE_KEYS = new Set(['model', 'effort', 'permissionMode'])
@@ -239,7 +240,7 @@ async function terminateTree(child, signal, platform) {
  * Create an isolated runner. Dependency/limit injection is for deterministic tests;
  * the exported runSession below uses the real native spawn and documented bounds.
  */
-export function createSessionRunner({ spawn = spawnProcess, platform = process.platform, limits: overrides, terminate = terminateTree } = {}) {
+export function createSessionRunner({ spawn = spawnProcess, platform = process.platform, limits: overrides, terminate = terminateTree, supportsName = supportsSessionName } = {}) {
   const limits = normalizeLimits(overrides)
   return async function run(options) {
     let config
@@ -341,6 +342,8 @@ export function createSessionRunner({ spawn = spawnProcess, platform = process.p
       try {
         emit({ kind: 'session', sessionId: config.sessionId, cwd: config.cwd, route: { ...config.route }, status: 'starting' })
         if (config.signal?.aborted) { void finish({ outcome: 'cancelled', reason: 'aborted' }); return }
+        const title = config.prompt.split(/\r?\n/, 1)[0]
+        if (/^handoff-[a-z0-9]{1,12}$/i.test(title) && supportsName(config.executable)) config.args.push('--name', title)
         child = spawn(config.executable, config.args, { cwd: config.cwd, shell: false, windowsHide: true, detached: platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
         if (!child?.stdout || !child?.stderr || !child?.stdin) throw failure('invalid_process', 'Claude process must provide piped stdin, stdout, and stderr')
       } catch (error) {

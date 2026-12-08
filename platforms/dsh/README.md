@@ -4,11 +4,11 @@
 
 对外名称为 **Harness session handover**；内部兼容包名仍为 `@local/dsh-session-handoff`，保留原命令和状态路径，便于升级。
 
-版本：**1.3.0** · [源码与问题反馈](https://github.com/famintt/harness-session-handover) · MIT
+版本：**1.4.0** · [源码与问题反馈](https://github.com/famintt/harness-session-handover) · MIT
 
 ## 安装或升级
 
-1. 从 [GitHub Releases](https://github.com/famintt/harness-session-handover/releases/latest) 下载 `harness-session-handover-dsh-1.3.0.tgz`。
+1. 从 [GitHub Releases](https://github.com/famintt/harness-session-handover/releases/latest) 下载 `harness-session-handover-dsh-1.4.0.tgz`。
 2. 在 DeepSeek Harness 的**本地插件安装入口**选择这个 TGZ 文件。升级时替换现有插件即可，包名继续使用 `@local/dsh-session-handoff`，便于沿用状态。
 3. 结束正在执行的工作，完全退出并重新打开 DSH，让后台模块与前端按钮同时加载。
 4. 打开一条聊天，检查输入区工具栏中是否出现“交接”。
@@ -35,7 +35,7 @@
 3. 点击**交接并新开聊天**。
 4. 插件先保存摘要，再请求停止旧运行；确认空闲后补读最后落盘的消息，创建新聊天、发送接手提示，并尝试打开新聊天。
 
-新聊天尽可能继承原工作目录、模型路由和预设。来源聊天保留。界面显示“已交接”表示接手提示已提交，不表示原任务已经完成。
+新聊天命名为 `handoff-<交接请求 ID 去掉连字符后的前 12 位>`，例如 `handoff-753106f7d711`。插件通过宿主标题接口固定名称，接手提示的第一行也使用同一名称。新聊天尽可能继承原工作目录、模型路由和预设。来源聊天保留。界面显示“已交接”表示接手提示已提交，不表示原任务已经完成。
 
 ### 只保存进度
 
@@ -43,9 +43,10 @@
 
 ### 使用命令
 
-在宿主的命令入口执行：
+桌面版和 CLI 均在已加载本插件的 DSH 会话输入区执行 `/handoff`。它与工具栏“交接并新开聊天”共用本地恢复流程：先保存、停止旧运行、补读最后的消息，再创建接手聊天。命令由 DSH 宿主原生注册，不依赖用户目录中的快捷命令或本机绝对路径。
 
 ```text
+/handoff
 /handoff recover 继续处理最后一个报错
 /handoff save 保存当前进度
 /handoff status
@@ -53,7 +54,7 @@
 /handoff automatic on
 ```
 
-`recover` 和 `save` 直接执行本地恢复逻辑。`prepare` 是让仍可响应的旧模型整理摘要的入口，可能产生模型请求；摘要提交后会在旧回合结束时继续交接，因此只保存请使用 `save`。
+不带参数的 `/handoff` 等同于 `/handoff recover`；`save` 只保存进度，`status` 只查看状态。未知子命令会返回使用提示，避免输入错误启动交接。`prepare` 是让仍可响应的旧模型整理摘要的入口，可能产生模型请求；摘要提交后会在旧回合结束时继续交接，因此只保存请使用 `save`。这些是 DSH 会话内的斜杠命令，不是系统终端中的 `/handoff` 可执行文件。
 
 ## Xinchi 自动交接策略
 
@@ -97,7 +98,7 @@
 npm test
 ```
 
-测试使用合成会话、临时目录和模拟宿主，覆盖本地保存、停止超时、并发恢复、重启状态、目标去重、请求归属、阈值、前端状态以及共享 CLI 存储。不会创建真实模型会话。当前版本没有重新进行真实 DSH 界面的完整续接验收，也不声称接手聊天已完成任务。
+测试使用合成会话、临时目录和模拟宿主，覆盖 `/handoff` 原生命令、本地保存、停止后最终快照、短标题、停止超时、并发恢复、重启状态、目标去重、请求归属、阈值、前端状态以及共享 CLI 存储。不会创建真实模型会话。当前版本没有重新进行真实 DSH 界面或 CLI 的完整续接验收，也不声称接手聊天已完成任务。
 
 需要独立构建 npm TGZ 时：
 
@@ -105,4 +106,4 @@ npm test
 npm pack --ignore-scripts
 ```
 
-npm 生成的文件名可能带 `local-` 前缀；官方 Release 使用 `harness-session-handover-dsh-1.3.0.tgz`。仓库根目录提供统一构建流程。源代码保留测试，发布安装包仅包含运行所需文件和说明。
+npm 生成的文件名可能带 `local-` 前缀；官方 Release 使用 `harness-session-handover-dsh-1.4.0.tgz`。仓库根目录提供统一构建流程。源代码保留测试，发布安装包仅包含运行所需文件和说明。

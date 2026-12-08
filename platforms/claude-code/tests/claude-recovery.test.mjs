@@ -75,7 +75,9 @@ test('multiline initial requests produce valid titles and synthetic error models
   f.write(f.initial)
   const result=await f.service.recover(ID,{stopped:true})
   assert.equal(result.launched,true);assert.equal(result.record.route.model,'test-model')
-  assert.doesNotMatch(result.record.title,/\r|\n/)
+  assert.equal(result.record.title,result.record.token)
+  assert.match(result.record.title,/^handoff-[0-9a-f]{12}$/)
+  assert.equal(result.record.prompt.split('\n')[0],result.record.token)
 })
 test('recover saves first and requires explicit confirmation that the source run stopped',async t=>{
   const f=setup(t), result=await f.service.recover(ID)
@@ -110,9 +112,11 @@ test('state write failure prevents process launch',async t=>{
 test('receiving terminal uses a fresh interactive session, original cwd, saved route and no shell',async t=>{
   const f=setup(t), result=await f.service.recover(ID,{stopped:true}), calls=[]
   const spawnImpl=(command,args,options)=>{calls.push({command,args,options});const child=new EventEmitter();setImmediate(()=>{child.emit('spawn');child.emit('exit',0)});return child}
-  assert.equal(await runTerminal({stateDir:f.stateDir,recordId:result.record.id,spawnImpl}),0)
+  assert.equal(await runTerminal({stateDir:f.stateDir,recordId:result.record.id,spawnImpl,supportsName:()=>true}),0)
   assert.equal(calls[0].options.shell,false);assert.equal(calls[0].options.cwd,f.root);assert.equal(calls[0].options.stdio,'inherit')
   assert.equal(calls[0].args[calls[0].args.indexOf('--session-id')+1],result.record.targetSessionId)
+  assert.equal(calls[0].args[calls[0].args.indexOf('--name')+1],result.record.token)
+  assert.equal(calls[0].args.at(-1).split('\n')[0],result.record.token)
   assert.ok(!calls[0].args.includes('--resume')&&!calls[0].args.includes('--print'));assert.ok(calls[0].args.includes('plan'))
   assert.match(calls[0].args.at(-1),/交接文档/);assert.equal(f.service.store.read(result.record.id).phase,'accepted')
   await assert.rejects(runTerminal({stateDir:f.stateDir,recordId:result.record.id,spawnImpl}),/不能重复/);assert.equal(calls.length,1)
@@ -175,11 +179,24 @@ test('VS Code URI opens a fresh draft and transports Unicode and shell metachara
   const draft=vscodeDraft(record,record.route),url=new URL(draft.uri)
   assert.equal(url.protocol,'vscode:');assert.equal(url.hostname,'anthropic.claude-code');assert.equal(url.pathname,'/open')
   assert.equal(url.searchParams.get('prompt'),draft.prompt);assert.equal(url.searchParams.has('session'),false);assert.equal(url.hash,'')
+  assert.equal(draft.prompt.split('\n')[0],record.token)
   assert.ok(draft.prompt.includes(record.cwd));assert.ok(draft.prompt.includes(record.summaryPath))
   assert.deepEqual([...url.searchParams.keys()],['prompt'])
   const spec=vscodeLaunchSpec(record,{platform:'win32'})
   assert.equal(spec.command,'explorer.exe');assert.deepEqual(spec.args,[draft.uri]);assert.equal(spec.options.shell,false);assert.equal(spec.options.windowsHide,true)
   assert.throws(()=>vscodeDraft({...record,cwd:'x'.repeat(8000)},record.route),/链接过长/)
+})
+
+test('an explicit recovery model overrides only this launch and preserves permission mode',async t=>{
+  const f=setup(t), before=fs.readFileSync(f.file)
+  const result=await f.service.recover(ID,{stopped:true,model:'provider/custom-model-v2'})
+  assert.equal(result.record.route.model,'provider/custom-model-v2')
+  assert.equal(result.record.route.permissionMode,'plan')
+  assert.equal(result.source.model,'test-model')
+  assert.deepEqual(fs.readFileSync(f.file),before)
+  assert.equal(parseRecoveryArgs(['recover','--source-session',ID,'--model','provider/custom-model-v2']).options.model,'provider/custom-model-v2')
+  assert.throws(()=>parseRecoveryArgs(['save','--source-session',ID,'--model','other']),/无效/)
+  await assert.rejects(f.service.recover(ID,{stopped:true,model:'--permission-mode bypassPermissions'}),/model/)
 })
 test('VS Code attempts survive restart and later saves, and cannot be relaunched through the terminal route',async t=>{
   const f=setup(t)

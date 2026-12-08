@@ -70,9 +70,20 @@ export function buildSummary(input = {}) {
   return truncate(prefix + truncate(progress, Math.max(0, cap - prefix.length - footer.length)) + footer, cap)
 }
 
+/** Portable title shared by the host session and its first prompt. */
+export function handoffTitle(record) {
+  const shortId = String(record.requestId ?? '').replace(/[^a-z0-9]/gi, '').slice(0, 12)
+  return `handoff-${shortId || stableHash(record.sessionId ?? record.id ?? 'unknown')}`
+}
+
+export function continuationTitle(record) {
+  return handoffTitle(record)
+}
+
 export function buildContinuationPrompt(record) {
   return [
-    `# Continuation (handoff-request: ${record.requestId})`, '',
+    continuationTitle(record), '',
+    `handoff-request: ${record.requestId}`, '',
     ...(record.goalPath ? [`Complete original request: ${record.goalPath}. Read this file before continuing; the excerpt may omit constraints.`, ''] : []),
     ...(record.summaryPath ? [`Saved handoff document: ${record.summaryPath}`, ''] : []),
     record.summary ?? '(summary missing)', '', '---',

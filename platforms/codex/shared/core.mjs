@@ -70,9 +70,14 @@ export function buildSummary(input = {}) {
   return truncate(prefix + truncate(progress, Math.max(0, cap - prefix.length - footer.length)) + footer, cap)
 }
 
+export function continuationTitle(record) {
+  return `handoff-${record.requestId.replaceAll('-', '').slice(0, 12)}`
+}
+
 export function buildContinuationPrompt(record) {
   return [
-    `# Continuation (handoff-request: ${record.requestId})`, '',
+    continuationTitle(record), '',
+    `handoff-request: ${record.requestId}`, '',
     ...(record.goalPath ? [`Complete original request: ${record.goalPath}. Read this file before continuing; the excerpt may omit constraints.`, ''] : []),
     ...(record.summaryPath ? [`Saved handoff document: ${record.summaryPath}`, ''] : []),
     record.summary ?? '(summary missing)', '', '---',

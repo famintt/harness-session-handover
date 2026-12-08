@@ -32,6 +32,7 @@ test('portable summary preserves goal, count uncertainty and continuation rules'
   assert.match(summary, /previous session is preserved/)
   assert.match(summary, /not model-request attempts/)
   assert.match(buildContinuationPrompt({ requestId: 'marker', summary }), /handoff-request: marker/)
+  assert.equal(buildContinuationPrompt({ requestId: '12345678-1234-4123-8123-123456789abc', summary }).split('\n')[0], 'handoff-123456781234')
   assert.equal(truncate('😀abc', 2), '…')
   assert.equal(truncate('abc', 0), '')
 })
@@ -72,14 +73,17 @@ test('delivery persists launching and target before model work and never launche
     assert.deepEqual(options.route, record.route)
     assert.equal(options.cwd, directory)
     assert.match(options.prompt, /handoff-request:/)
+    assert.equal(options.title, options.prompt.split('\n')[0])
+    assert.match(options.title, /^handoff-[0-9a-f]{12}$/)
     options.onEvent({ kind: 'session', sessionId: 'fresh' })
     assert.equal(store.read(record.id).targetSessionId, 'fresh')
-    return { sessionId: 'fresh', outcome: 'complete', messages: [], counters: { modelRequests: null }, route: options.route }
+    return { sessionId: 'fresh', outcome: 'complete', messages: [], counters: { modelRequests: null }, route: options.route, titleStatus: 'applied' }
   }
   const one = await executeRecord(store, record.id, adapter)
   const two = await executeRecord(store, record.id, adapter)
   assert.equal(calls, 1)
   assert.equal(one.record.phase, 'finished')
+  assert.equal(one.record.result.titleStatus, 'applied')
   assert.equal(two.reused, true)
 })
 test('ambiguous launch failure is durable and refuses automatic retry', async t => {

@@ -49,10 +49,11 @@ export async function openClaudeTerminal(record, stateDir) {
 }
 export function vscodeDraft(record, route) {
   const prompt = [
-    `继续原任务。交接记录：${record.token}`,
+    record.token,
+    `本聊天标题仅使用 ${record.token}；若宿主提供重命名工具，请设置该标题，不追加项目名或摘要。`,
     `原工作目录：${record.cwd}`,
     `交接文档：${record.summaryPath}`,
-    `原模型：${route.model ?? '未记录'}；原权限模式：${route.permissionMode ?? '未记录'}（供用户在界面核对）。`,
+    `接手模型：${route.model ?? '未记录'}；原权限模式：${route.permissionMode ?? '未记录'}（供用户在界面核对；链接不应用这些设置）。`,
     '请读取上面的本地交接文档，遵循原工作目录适用的项目指令，保持原目标、用户限制和已作出的决定，继续尚未完成的工作。',
     '若当前打开的工作区与原目录不同，先提示用户切回原项目，暂不修改文件。',
     '本次已完成换聊天交接，不要再次创建聊天或重复交接；若原任务已完成，则报告结果并等待用户。',
@@ -95,21 +96,22 @@ export class ClaudeRecovery {
     return { latest: index.latest ? this.store.read(index.latest) : null, attempt: index.attempt ? this.store.read(index.attempt) : null }
   }
   async save(sessionId, note = '') { return this.perform(sessionId, note, false, false) }
-  async recover(sessionId, { note = '', stopped = false, target = 'terminal' } = {}) { return this.perform(sessionId, note, true, stopped, target) }
-  async perform(sessionId, note, launch, stopped, target = 'terminal') {
+  async recover(sessionId, { note = '', stopped = false, target = 'terminal', model } = {}) { return this.perform(sessionId, note, true, stopped, target, model) }
+  async perform(sessionId, note, launch, stopped, target = 'terminal', model) {
     if (!['vscode', 'terminal'].includes(target)) throw new Error('接手入口必须是 vscode 或 terminal')
     if (typeof note !== 'string' || note.length > 2000) throw new Error('备注最多 2000 字符')
+    if (model !== undefined && (typeof model !== 'string' || !/^[^\s\x00-\x1f\x7f-][^\s\x00-\x1f\x7f]{0,1023}$/.test(model))) throw new Error('model 必须是完整模型 ID 或宿主支持的别名，不能包含参数或空白')
     const key = sourceKey(sessionId)
     return this.store.locked(key, async () => {
       const source = await readClaudeChat({ sessionId, claudeHome: this.claudeHome, note })
       const index = this.index(sessionId)
-      const snapshot = await prepareDesktop(this.store, { summary: source.summary, cwd: source.cwd, sourceSessionId: source.id, title: `继续：${source.title}`.slice(0, 200) })
+      const snapshot = await prepareDesktop(this.store, { summary: source.summary, cwd: source.cwd, sourceSessionId: source.id })
       index.latest = snapshot.id
       atomic(this.store.file(key, 'source.json'), index)
       if (!launch) return { launched: false, record: snapshot, source, previousAttempt: index.attempt }
       if (index.attempt) return { launched: false, duplicateBlocked: true, record: this.store.read(index.attempt), snapshot, source }
       if (!stopped) return { launched: false, needsStop: true, record: snapshot, source }
-      const route = { model: source.model ?? undefined, permissionMode: source.permissionMode ?? (target === 'terminal' ? 'manual' : undefined) }
+      const route = { model: model ?? source.model ?? undefined, permissionMode: source.permissionMode ?? (target === 'terminal' ? 'manual' : undefined) }
       const draft = target === 'vscode' ? vscodeDraft(snapshot, route) : null
       const executable = target === 'terminal' ? resolveClaudeExecutable(this.executable) : undefined
       // Reserve the target identity and source-level attempt before any process can start.

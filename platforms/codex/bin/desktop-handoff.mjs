@@ -17,8 +17,9 @@ node bin/desktop-handoff.mjs uncertain --record UUID [--error TEXT]
 All commands accept --state-dir DIR (default ~/.session-handoff/desktop).
 prepare uses CODEX_THREAD_ID if --source-session is omitted; otherwise an unknown source is allowed.
 prepare saves summary and continuation prompt; it never launches anything.
+The new chat title is record.token (handoff-ID); --title retains a source label only.
 claim returns { launchAllowed, record }; create a chat only when launchAllowed is true.
-Use the desktop create_thread tool with record.prompt, then record queued or delivered.
+Use the desktop create_thread tool with record.prompt and title: record.token, then record queued or delivered.
 An uncertain attempt cannot be claimed again. Inspect its target before recovery.
 `
 

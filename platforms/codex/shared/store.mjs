@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { buildContinuationPrompt, SUMMARY_MAX_CHARS, truncate } from './core.mjs'
+import { buildContinuationPrompt, continuationTitle, SUMMARY_MAX_CHARS, truncate } from './core.mjs'
 
 export const PLATFORMS = Object.freeze(['codex', 'claude-code'])
 const MAX_RECORD_BYTES = 256 * 1024
@@ -168,6 +168,7 @@ export async function executeRecord(store, id, adapter, options = {}) {
       result = await adapter({
         cwd: record.cwd, route: record.route, budget: record.budget, sourceSessionId: record.sourceSessionId,
         prompt: options.initialPrompt ?? buildContinuationPrompt(record),
+        ...(record.platform === 'codex' && options.initialPrompt === undefined ? { title: continuationTitle(record) } : {}),
         executable: options.executable, signal: options.signal,
         onEvent(event) {
           const sessionId = event?.sessionId ?? event?.data?.sessionId
@@ -193,6 +194,7 @@ export async function executeRecord(store, id, adapter, options = {}) {
       error: result.error ? truncate(typeof result.error === 'string' ? result.error : JSON.stringify(result.error), 2000) : null,
       counters: safeJsonValue(result.counters ?? {}, 4 * 1024) ?? {},
       route: safeJsonValue(result.route ?? record.route, 12 * 1024),
+      ...(['applied', 'unsupported'].includes(result.titleStatus) ? { titleStatus: result.titleStatus } : {}),
       // Bound serialized bytes, including escaped content, so saving after work cannot overflow.
       messages: boundedMessages(result.messages),
     }

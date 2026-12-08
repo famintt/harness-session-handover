@@ -47,6 +47,8 @@ Only `cwd` and `prompt` are required. `sourceSessionId`, when supplied, identifi
 
 The returned object is `{sessionId, outcome, reason?, messages, counters, route, error?}`. `outcome` is `complete`, `handoff`, `error`, or `cancelled`. Messages contain `{role, content}` entries for the supplied user prompt, completed assistant messages, and completed tool items. `route` records requested settings and any values the App Server actually returns. Codex does not expose an exact upstream model-request count in these events, so `counters.modelRequests` is always `null`; completed assistant messages and unique observed tool items have separate local counts.
 
+An optional `title` (1–200 characters on one line) names the newly created thread with `thread/name/set` before `turn/start`. The resulting `titleStatus` is `applied` after success, or `unsupported` if an old server explicitly lacks the method or reports that the fresh thread has no rollout to name yet. Other RPC failures stop before model work; the observed thread identity remains available for recovery. The method and `{threadId, name}` parameters were verified in the non-experimental JSON Schema and an isolated no-model protocol probe of `codex-cli 0.174.0-alpha.17`. No naming request is sent when `title` is omitted.
+
 ## Safety and bounds
 
 - The default approval policy is `never`; the default sandbox is `read-only`. Defaults are returned in `route`. An explicit `workspace-write` sandbox is limited to `cwd` with network disabled; other supplied sandbox values are forwarded as requested. The adapter never broadens a route silently.
@@ -60,10 +62,10 @@ The returned object is `{sessionId, outcome, reason?, messages, counters, route,
 
 ## Extension guidance
 
-For a packaged Codex installation, use a native Codex plugin/skill or slash command as the user-facing entry point. Codex lifecycle hooks can observe lifecycle points, but they do not themselves switch the active interactive terminal to a new thread. Call this adapter from an explicit session controller or command that owns the App Server process.
+For a packaged Codex installation, use the native plugin skill as the user-facing entry point (`$handoff` or `/skills` in the official CLI). Codex lifecycle hooks can observe lifecycle points, but they do not themselves switch the active interactive terminal to a new thread. Call this adapter from an explicit session controller that owns the App Server process.
 
 ## Verification
 
 `node --test tests/codex-adapter.test.mjs tests/codex-discovery.test.mjs` uses an injected in-memory child process. It covers protocol ordering, route handling, event counting, approvals, budget interruption, exhaustion classification, abort/deadline/cleanup behavior, and malformed or oversized output. It does not call `codex`, contact a provider, or establish a Codex account's quota/reset behavior. `tests/codex-discovery.test.mjs` covers executable resolution (env override, PATH precedence, highest desktop package version, unreadable `WindowsApps`) with an injected filesystem.
 
-Run these commands from platforms/codex in the source checkout. Release ZIPs omit tests. Version 1.3.0 does not claim a live authenticated model or desktop continuation test.
+Run these commands from platforms/codex in the source checkout. Release ZIPs omit tests. Version 1.4.0 does not claim a live authenticated model or desktop continuation test.

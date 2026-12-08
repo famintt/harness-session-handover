@@ -1,6 +1,6 @@
-# Harness session handover · Claude Code 1.3.0
+# Harness session handover · Claude Code 1.4.0
 
-当旧聊天过长或模型无响应时，从 Claude Code 的本地记录生成交接文档，在新聊天继续原任务。支持外部恢复面板、VS Code 新聊天草稿和 Windows 交互终端，也提供 `/harness-session-handover:handoff` 技能。
+当旧聊天过长或模型无响应时，从 Claude Code 的本地记录生成交接文档，在新聊天继续原任务。支持外部恢复面板、VS Code 新聊天草稿和 Windows 交互终端。安装短命令后可在 VS Code 和 Claude CLI 输入 `/handoff`；插件原生命令 `/harness-session-handover:handoff` 继续可用。
 
 项目主页与下载：[famintt/harness-session-handover](https://github.com/famintt/harness-session-handover) · [Releases](https://github.com/famintt/harness-session-handover/releases)
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 旧模型卡住，在 VS Code 新聊天接手 | 外部恢复面板，选择 VS Code | Node.js 22.x（≥22.19）或 ≥24、Claude Code VS Code 扩展和本地聊天日志 |
 | 在 Windows 新终端接手 | 外部恢复面板，选择独立终端 | 上述 Node.js、PowerShell、已登录的原生 `claude.exe` |
-| 旧聊天正常响应，用一句话保存/交接 | 安装插件后运行 `/harness-session-handover:handoff` | 支持插件的 Claude Code；创建新图形聊天仍需在面板确认 |
+| 旧聊天正常响应，用一句话保存/交接 | 安装下面的短别名后运行 `/handoff` | Claude Code CLI 或 VS Code 扩展；创建新图形聊天仍需在面板确认 |
 | 只保存交接文档 | 面板的“仅保存交接”，或 CLI `save` | Node.js 和本地聊天日志，无需 Claude CLI |
 
 运行时只使用 Node.js 标准库，不需要 `npm install`。Windows 有双击入口；macOS/Linux 可以运行本地面板与保存功能，VS Code 链接由系统处理，其实际打开行为未在这两个系统验收。**自动打开独立交互终端只支持 Windows。**
@@ -24,12 +24,36 @@ claude plugin marketplace add famintt/harness-session-handover
 claude plugin install harness-session-handover@harness-session-handover --scope user
 ```
 
-安装后新建 Claude 聊天，再输入：
+安装后按下一节添加 `/handoff` 短别名，再新建 Claude 聊天使用。若尚未添加别名，插件原生命令 `/harness-session-handover:handoff` 也可执行同一流程。
+
+### 安装简短的 `/handoff`
+
+Claude 为插件技能保留命名空间，无法通过插件清单把原生命令变成无前缀名称。此包提供单独的用户级别名安装器，Windows、macOS、Linux 使用同一命令。在解压后固定保存的 `harness-session-handover/` 内运行：
+
+```sh
+node bin/install-handoff.mjs
+```
+
+若从市场安装，可在插件实际安装目录运行同一脚本；后续市场更新使目录变化时，应从新目录重新运行。安装器只写入当前 Claude 数据目录中的 `commands/handoff.md` 和归属记录，不修改 `settings.json`、模型、权限、认证或插件启用列表。默认使用 `CLAUDE_CONFIG_DIR`，未设置时为 `~/.claude`；可用 `--claude-home DIR` 显式选择。别名引用实际插件目录，因此请保留该目录。
+
+重新打开聊天后，在 VS Code 或 Claude CLI 使用：
 
 ```text
-/harness-session-handover:handoff 保存进度，只保存，不开新聊天
-/harness-session-handover:handoff 交接继续，保留当前实现方案
+/handoff
+/handoff 只保存进度，不开新聊天
+/handoff 继续处理最后一个失败检查
 ```
+
+裸调用表示保存并继续。安装器遇到已有 `commands/handoff.md`、`commands/handoff/`、`skills/handoff/` 或被用户修改的托管别名会报告冲突并保持原文件。它不会猜测哪个同名命令该被替换；此时仍可使用原生带前缀命令。项目自身的同名命令/技能可能遮盖用户级别名，应在对应项目核对。
+
+同一脚本再次运行会保持一致，或更新仍由本插件管理且未被改写的别名。检查和移除也只针对该别名：
+
+```sh
+node bin/install-handoff.mjs --status
+node bin/install-handoff.mjs --uninstall
+```
+
+没有单独 Claude CLI 时，也可用 Node 安装别名；VS Code 扩展自带 Claude Code。别名可读取包内交接流程，但真正新开图形聊天仍使用恢复面板，不会偷偷自动发送。
 
 也可在 Claude Code 的 `/plugins` 界面管理市场和启用状态。`SessionStart` hook 只向聊天提供当前来源 ID 与保存命令，不会自行创建聊天或启用自动轮换。
 
@@ -56,11 +80,13 @@ claude plugin uninstall session-handoff@session-handoff
 
 ## 用恢复面板交接
 
-1. 下载 Release 中的 `harness-session-handover-claude-code-1.3.0.zip` 并解压，进入其中的 `harness-session-handover/`。Windows 双击该目录中的 `open-handoff-panel.cmd`；其他系统，或从源码仓库的 `platforms/claude-code/` 运行时，在相应目录执行 `node bin/claude-recover.mjs panel --open`。保持服务窗口运行。
+1. 下载 Release 中的 `harness-session-handover-claude-code-1.4.0.zip` 并解压，进入其中的 `harness-session-handover/`。Windows 双击该目录中的 `open-handoff-panel.cmd`；其他系统，或从源码仓库的 `platforms/claude-code/` 运行时，在相应目录执行 `node bin/claude-recover.mjs panel --open`。保持服务窗口运行。
 2. 在打开的本地页面选择来源聊天，核对工作目录。可填写备注，如“继续最后一个导出错误”。列表最多显示 50 个可识别的近期主会话。
 3. “仅保存交接”会生成本地摘要，不打开聊天。需要继续时，先停止旧运行，在 VS Code 打开原项目，再勾选停止确认。
 4. 默认点击“保存并在 VS Code 新开聊天”。程序保存文档，再通过 `vscode://anthropic.claude-code/open?prompt=...` 请求打开新聊天草稿。
 5. 在新聊天核对目录、模型和权限，点击发送。此链接**不会自动发送，也不能继承模型或权限**。面板没有来自扩展的创建成功回执，因此“已请求打开”不等于已开始工作。
+
+所有新交接记录的标题和接手提示首行均为 `handoff-ID`，不拼接项目名或摘要。已核对的 VS Code 扩展 2.1.337 的 `/open` 链接只接受 `prompt` 和现有 `session`，没有设置新聊天标题的参数；因此图形聊天的最终自动标题仍由宿主决定。接手提示会要求在有宿主重命名能力时设置准确标题，必要时可手动用首行标识重命名。交互终端和受控 CLI 会先读取 `--help`，支持 `--name` 时显式设置该标题，不支持时保留首行标识。
 
 如果系统未打开 VS Code、打开了错误窗口或扩展不支持该链接，从“查看或复制接手提示”复制文本，在原项目的新 Claude 聊天中粘贴；先检查已打开的聊天，避免重复创建。协议兼容依据曾核对的 Claude Code VS Code 扩展 2.1.337，其他版本可能不同。
 
@@ -82,9 +108,22 @@ node bin/claude-recover.mjs save --source-session UUID --note "继续最后一�
 node bin/claude-recover.mjs recover --source-session UUID --stopped --target vscode
 node bin/claude-recover.mjs recover --source-session UUID --stopped --target terminal
 node bin/claude-recover.mjs status --source-session UUID
+node bin/claude-recover.mjs diagnose --cwd /absolute/project
 ```
 
 `recover` 默认目标为 `vscode`。只有确认旧运行已停止时才能传 `--stopped`。
+
+### 模型路由核对
+
+插件保留日志中记录的实际模型 ID，不把界面标签当作请求 ID，也不为某个提供商硬编码模型。若用户明确选择另一个模型，可在本次恢复使用 `recover --source-session UUID --stopped --target terminal --model MODEL_ID`。该选择仅保存在本次交接记录并作为启动参数传给终端；VS Code 入口只把选择写入接手提示，仍须用户在界面设置。
+
+`diagnose` 是不发模型请求、不写配置的静态检查。默认读取用户 `settings.json`；给出 `--cwd` 时也检查该目录的 `.claude/settings.json` 与 `.claude/settings.local.json`。它只输出模型选择、family 映射、显示标签、子代理和独立 Auto 分类器字段，隐藏其他环境变量，不输出地址或凭据。它不会查询服务器的可用模型列表，也未读取受管理策略、服务器配置或当前聊天覆盖，不能证明实际网络请求已按这些值路由。
+
+- `ANTHROPIC_DEFAULT_OPUS_MODEL` 等 `*_MODEL` 是实际模型 ID；相应 `*_MODEL_NAME` 只改显示标签。二者不同可以是正常命名，也可能把“想用的 ID”误填成标签。检查提供商支持后修正实际 ID；诊断不会替你修改。
+- 主聊天、子代理和 Auto 审批分类器可以使用不同模型。`CLAUDE_CODE_AUTO_MODE_MODEL` 显式设置分类器完整 ID，适用于支持该选项的宿主；服务器配置和组织策略可能覆盖它。提供商还需要兼容分类器请求和响应格式。
+- 遇到错误时优先核对上述路由。不要为消除路由错误关闭审批或放宽权限，插件也不会这样做。
+
+官方说明：[模型配置](https://code.claude.com/docs/en/model-config)、[Auto 分类器模型](https://code.claude.com/docs/en/permission-modes#choose-the-classifier-model)。
 
 | 数据或设置 | 默认位置 / 选项 |
 | --- | --- |
@@ -121,6 +160,8 @@ claude plugin update harness-session-handover@harness-session-handover
 ```
 
 离线安装请解压新版本到固定目录，并更新 `harness-session-handover-local` 市场。更新前结束正在运行的任务，更新后新建聊天；如果扩展仍显示旧入口，可重新加载 VS Code 窗口。
+
+如果安装了短命令，从新插件目录再次运行 `node bin/install-handoff.mjs` 更新引用。卸载插件前，可用 `node bin/install-handoff.mjs --uninstall` 移除未被用户改写的短别名；用户改写和其他同名文件会保留。
 
 卸载技能：`claude plugin uninstall harness-session-handover@harness-session-handover`（离线来源使用 `harness-session-handover-local`）。关闭恢复面板后即可停止外部服务。卸载不会删除原会话或 `~/.session-handoff` 中的交接文档。
 

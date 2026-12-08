@@ -7,6 +7,8 @@ description: "Save current progress and continue in a fresh chat. Use for 交接
 
 Make a handoff an action the assistant completes, not a set of commands for the user to copy. Respond in the user's language.
 
+The skill's short name is `handoff`. In Codex CLI, invoke it with `$handoff` or select it through `/skills`. A literal `/handoff` is a handoff request if the host delivers it to the assistant, but this plugin cannot register a new bare slash command in a host that rejects unknown commands. Do not claim that installing the plugin adds such a CLI command.
+
 For a request to recover when the old model is unresponsive, the plugin also provides the native “Harness session handover” panel. Its button reads local records and sends to a new chat without running this skill in the stalled chat. Direct the user to that installed panel when available; do not describe sending a prompt to the stalled model as equivalent to a clickable recovery button. The workflows below remain for normal conversational handoff requests.
 
 ## Choose the requested action

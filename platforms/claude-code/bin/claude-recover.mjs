@@ -7,14 +7,16 @@ import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { ClaudeRecovery } from '../shared/claude-recovery.mjs'
+import { diagnoseModelConfig } from '../shared/model-diagnostics.mjs'
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-export const HELP = `Harness session handover · Claude Code 1.3.0 — 独立于旧聊天的本地恢复
+export const HELP = `Harness session handover · Claude Code 1.4.0 — 独立于旧聊天的本地恢复
 
 node bin/claude-recover.mjs panel [--open] [--port 0]
 node bin/claude-recover.mjs list
 node bin/claude-recover.mjs save --source-session UUID [--note TEXT]
-node bin/claude-recover.mjs recover --source-session UUID --stopped [--target vscode|terminal] [--note TEXT]
+node bin/claude-recover.mjs recover --source-session UUID --stopped [--target vscode|terminal] [--note TEXT] [--model MODEL_ID]
 node bin/claude-recover.mjs status --source-session UUID
+node bin/claude-recover.mjs diagnose [--cwd PROJECT_DIR] [--model MODEL_ID]
 
 通用参数：--claude-home DIR --state-dir DIR --executable ABSOLUTE_CLAUDE_EXE
 默认读取 ~/.claude/projects（或 CLAUDE_CONFIG_DIR），记录写入 ~/.session-handoff/claude-recovery。
@@ -25,7 +27,7 @@ Windows 可双击 open-handoff-panel.cmd，不需要向卡住的模型发送消�
 `
 export function parseRecoveryArgs(args) {
   const [raw = 'help', ...tail] = args, command = ['--help','-h'].includes(raw) ? 'help' : raw
-  const allowed = { help: [], panel: ['open','port'], list: [], save: ['source-session','note'], recover: ['source-session','note','stopped','target'], status: ['source-session'] }
+  const allowed = { help: [], panel: ['open','port'], list: [], save: ['source-session','note'], recover: ['source-session','note','stopped','target','model'], status: ['source-session'], diagnose: ['cwd','model'] }
   if (!Object.hasOwn(allowed, command)) throw new Error('未知命令：' + command)
   const common = ['claude-home','state-dir','executable'], options = {}
   for (let i = 0; i < tail.length; i++) {
@@ -68,7 +70,7 @@ export async function startRecoveryServer({ service = new ClaudeRecovery(), port
       if (url.pathname === '/api/list') result = { chats: await service.list() }
       else if (url.pathname === '/api/status') result = await service.status(body.sessionId)
       else if (url.pathname === '/api/save') result = await service.save(body.sessionId, body.note)
-      else if (url.pathname === '/api/recover') result = await service.recover(body.sessionId, { note:body.note, stopped:body.stopped === true, target:body.target ?? 'vscode' })
+      else if (url.pathname === '/api/recover') result = await service.recover(body.sessionId, { note:body.note, stopped:body.stopped === true, target:body.target ?? 'vscode', model:body.model })
       else return json(res,404,{error:'Not found'})
       json(res,200,result)
     } catch (error) { json(res,400,{error:error.message}) }
@@ -82,10 +84,14 @@ export async function startRecoveryServer({ service = new ClaudeRecovery(), port
 export async function main(args = process.argv.slice(2)) {
   const { command, options } = parseRecoveryArgs(args)
   if (command === 'help') { console.log(HELP); return }
+  if (command === 'diagnose') {
+    console.log(JSON.stringify(diagnoseModelConfig({ claudeHome: options['claude-home'], cwd: options.cwd, selectedModel: options.model }), null, 2))
+    return
+  }
   const service = new ClaudeRecovery({ claudeHome:options['claude-home'], stateDir:options['state-dir'], executable:options.executable })
   if (command === 'panel') {
     const { server, url } = await startRecoveryServer({ service, port:Number(options.port ?? 0) })
-    console.log(`Harness session handover · Claude Code 1.3.0\n请在本机浏览器打开：${url}\n保持此窗口运行；Ctrl+C 关闭面板服务。`)
+    console.log(`Harness session handover · Claude Code 1.4.0\n请在本机浏览器打开：${url}\n保持此窗口运行；Ctrl+C 关闭面板服务。`)
     if (options.open) {
       const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
       const child = spawn(command,[url],{stdio:'ignore',shell:false,windowsHide:true})
@@ -96,7 +102,7 @@ export async function main(args = process.argv.slice(2)) {
     return
   }
   const id = options['source-session']
-  const result = command === 'list' ? await service.list() : command === 'status' ? await service.status(id) : command === 'save' ? await service.save(id,options.note) : await service.recover(id,{note:options.note,stopped:options.stopped === true,target:options.target ?? 'vscode'})
+  const result = command === 'list' ? await service.list() : command === 'status' ? await service.status(id) : command === 'save' ? await service.save(id,options.note) : await service.recover(id,{note:options.note,stopped:options.stopped === true,target:options.target ?? 'vscode',model:options.model})
   console.log(JSON.stringify(result,null,2))
   if (result.needsStop || result.uncertain) process.exitCode = 1
 }

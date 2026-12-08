@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Harness session handover · Claude Code</title><link rel="stylesheet" href="/style.css"></head>
 <body><main>
-<header><span class="badge">Harness session handover · 1.3.0</span><h1>在新会话继续工作</h1><p>直接读取 Claude Code 本地记录。旧模型没有响应，也能准备交接。</p></header>
+<header><span class="badge">Harness session handover · 1.4.0</span><h1>在新会话继续工作</h1><p>直接读取 Claude Code 本地记录。旧模型没有响应，也能准备交接。</p></header>
 <section><div class="row"><label for="source">来源会话</label><button id="refresh" type="button">刷新列表</button></div><select id="source"><option value="">请选择要交接的会话</option></select><p id="details" class="muted">请核对来源和工作目录，再继续。</p>
 <label for="note">交接备注 <span class="muted">（可选）</span></label><textarea id="note" maxlength="2000" rows="3" placeholder="例如：继续处理最后一个导出错误，保留当前方案。"></textarea>
 <label for="target">接手入口</label><select id="target"><option value="vscode">VS Code 的 Claude Code 新聊天</option><option value="terminal">独立 Claude Code 交互终端</option></select>

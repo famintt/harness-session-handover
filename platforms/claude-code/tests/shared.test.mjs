@@ -72,14 +72,17 @@ test('delivery persists launching and target before model work and never launche
     assert.deepEqual(options.route, record.route)
     assert.equal(options.cwd, directory)
     assert.match(options.prompt, /handoff-request:/)
+    assert.equal(options.title, options.prompt.split('\n')[0])
+    assert.match(options.title, /^handoff-[0-9a-f]{12}$/)
     options.onEvent({ kind: 'session', sessionId: 'fresh' })
     assert.equal(store.read(record.id).targetSessionId, 'fresh')
-    return { sessionId: 'fresh', outcome: 'complete', messages: [], counters: { modelRequests: null }, route: options.route }
+    return { sessionId: 'fresh', outcome: 'complete', messages: [], counters: { modelRequests: null }, route: options.route, titleStatus: 'applied' }
   }
   const one = await executeRecord(store, record.id, adapter)
   const two = await executeRecord(store, record.id, adapter)
   assert.equal(calls, 1)
   assert.equal(one.record.phase, 'finished')
+  assert.equal(one.record.result.titleStatus, 'applied')
   assert.equal(two.reused, true)
 })
 test('ambiguous launch failure is durable and refuses automatic retry', async t => {

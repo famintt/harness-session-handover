@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { assessRequests, buildContinuationPrompt, buildSummary, truncate } from '../shared/core.mjs'
+import { assessRequests, buildContinuationPrompt, buildSummary, handoffTitle, truncate } from '../shared/core.mjs'
 import { FileStore, executeRecord, prepareHandoff, recordId } from '../shared/store.mjs'
 import { runChain } from '../shared/controller.mjs'
 import { nativeHookContext, parseArgs, progressText, routeAndBudget } from '../bin/handoff.mjs'
@@ -40,6 +40,17 @@ test('provider/session keys cannot escape the state directory', () => {
   assert.notEqual(recordId('codex', 'same'), recordId('claude-code', 'same'))
   assert.throws(() => recordId('dsh', 'source'), /platform/)
 })
+
+test('continuation title is short and deterministic while its full request marker survives', () => {
+  const requestId='753106f7-d711-46e9-a2a7-0123456789ab'
+  const record={requestId,summary:'Continue the original goal'}
+  assert.equal(handoffTitle(record),'handoff-753106f7d711')
+  const prompt=buildContinuationPrompt(record)
+  assert.equal(prompt.split('\n')[0],'handoff-753106f7d711')
+  assert.ok(prompt.includes(`handoff-request: ${requestId}`))
+  assert.equal(handoffTitle({sessionId:'legacy-source'}),handoffTitle({sessionId:'legacy-source'}))
+  assert.match(handoffTitle({sessionId:'legacy-source'}),/^handoff-[a-f0-9]+$/)
+})
 test('preparation is idempotent and writes summary before record', async t => {
   const { store, directory } = fixture(t)
   const one = await prepareHandoff(store, seed(directory))
@@ -72,14 +83,17 @@ test('delivery persists launching and target before model work and never launche
     assert.deepEqual(options.route, record.route)
     assert.equal(options.cwd, directory)
     assert.match(options.prompt, /handoff-request:/)
+    assert.equal(options.title, options.prompt.split('\n')[0])
+    assert.match(options.title, /^handoff-[0-9a-f]{12}$/)
     options.onEvent({ kind: 'session', sessionId: 'fresh' })
     assert.equal(store.read(record.id).targetSessionId, 'fresh')
-    return { sessionId: 'fresh', outcome: 'complete', messages: [], counters: { modelRequests: null }, route: options.route }
+    return { sessionId: 'fresh', outcome: 'complete', messages: [], counters: { modelRequests: null }, route: options.route, titleStatus: 'applied' }
   }
   const one = await executeRecord(store, record.id, adapter)
   const two = await executeRecord(store, record.id, adapter)
   assert.equal(calls, 1)
   assert.equal(one.record.phase, 'finished')
+  assert.equal(one.record.result.titleStatus, 'applied')
   assert.equal(two.reused, true)
 })
 test('ambiguous launch failure is durable and refuses automatic retry', async t => {

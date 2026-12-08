@@ -54,7 +54,7 @@ import {
   stableHash,
   truncate,
 } from './compat.mjs'
-import { buildContinuationPrompt } from '../../shared/core.mjs'
+import { buildContinuationPrompt, handoffTitle } from '../../shared/core.mjs'
 
 export const name = 'session-handoff'
 
@@ -722,6 +722,7 @@ class HandoffHub {
       agent = resumed?.agent
     }
     if (agent === undefined) throw new Error(`continuation session ${target.id} has no agent`)
+    this.nameTarget(target, record)
     agent.followup(userMessage(promptText))
     return this.update(key, { phase: 'prompted', attempts: (record.attempts ?? 0) + 1 })
   }
@@ -729,6 +730,31 @@ class HandoffHub {
   /** The single continuation prompt; the marker makes re-delivery detectable. */
   continuationPrompt(record) {
     return buildContinuationPrompt(record)
+  }
+
+  /** Pin the receiving title through the host API, before automatic naming starts. */
+  nameTarget(target, record) {
+    const title = handoffTitle(record)
+    try {
+      const titles = this.ctx.get?.('sessionTitle') ?? this.ctx.sessionTitle
+      if (typeof titles?.rename === 'function') {
+        titles.rename(target, title)
+        return
+      }
+    } catch (error) {
+      this.log('warn', `target title service failed: ${errorText(error)}`)
+    }
+    try {
+      if (typeof target.append === 'function') {
+        // The public event is also supported by hosts without a title service.
+        target.append('session/title', { title, messageSeqs: [], source: { kind: 'user' } })
+        return
+      }
+      this.log('warn', 'target title API unavailable; the continuation prompt retains the handoff title')
+    } catch (error) {
+      // Naming must not discard an already-created receiving session.
+      this.log('warn', `target title event failed: ${errorText(error)}`)
+    }
   }
 
   /** Create the continuation session (one per handoff record). */
@@ -1067,7 +1093,8 @@ class HandoffHub {
   commandDefinition() {
     return {
       name: COMMAND_NAME,
-      description: 'Harness session handover: recover (local, no source model) | status | prepare | local | start | later (JSON input also accepted)',
+      description: 'Handoff and continue locally; optional save | status | recover | prepare | local | start | later | automatic (JSON input also accepted)',
+      input: { hint: '[recover <note> | save <note> | status | automatic on/off]' },
       handler: async (invocation) => {
         const session = invocation?.agent?.session
         if (session === undefined) {
@@ -1084,7 +1111,7 @@ class HandoffHub {
     }
   }
 
-  /** Accept `/handoff status`, `/handoff prepare <note>` and `/handoff {"action":...}`. */
+  /** Bare `/handoff` recovers locally; explicit subcommands retain their behavior. */
   parseCommandInput(rawInput) {
     const raw = typeof rawInput === 'string' ? rawInput.trim() : ''
     if (raw.startsWith('{')) {
@@ -1096,7 +1123,11 @@ class HandoffHub {
       }
     }
     const [head, ...rest] = raw.split(/\s+/).filter(part => part !== '')
-    const action = ['status', 'prepare', 'recover', 'save', 'local', 'start', 'later', 'automatic'].includes(head) ? head : 'status'
+    if (head === undefined) return { action: 'recover' }
+    if (!['status', 'prepare', 'recover', 'save', 'local', 'start', 'later', 'automatic'].includes(head)) {
+      throw new Error('Unknown handoff action. Use /handoff to continue, /handoff save to save only, or /handoff status.')
+    }
+    const action = head
     const tail = rest.join(' ').trim()
     if (tail === '') return { action }
     if (action === 'automatic' || /^(on|off|true|false)$/i.test(tail)) {
