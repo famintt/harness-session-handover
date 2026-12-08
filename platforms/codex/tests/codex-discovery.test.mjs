@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
+import { win32 } from 'node:path'
 import test from 'node:test'
 
 import { findCodexExecutable } from '../adapters/codex/adapter.mjs'
 
+// These fixtures model Windows even when the test runner is Linux.
+const { join } = win32
 const windowsRoot = 'C:\\Program Files'
 const packageRoot = join(windowsRoot, 'WindowsApps')
 

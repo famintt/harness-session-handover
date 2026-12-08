@@ -26,7 +26,8 @@ test('extracts first objective and latest correction from a verified current cha
   const result = await readLocalChat({ codexHome: root, threadId: CHAT })
   assert.equal(result.id, CHAT)
   assert.equal(result.cwd, root)
-  assert.equal(result.logPath, log)
+  // The reader returns a canonical path; Windows temp roots may use 8.3 aliases.
+  assert.equal(result.logPath, fs.realpathSync(log))
   assert.match(result.summary, /Make a recovery button/)
   assert.match(result.summary, /Correction: a real sidebar button/)
   assert.match(result.summary, /无需旧模型响应/)
