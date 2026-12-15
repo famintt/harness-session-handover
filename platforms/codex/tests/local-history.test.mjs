@@ -41,12 +41,77 @@ test('uses response messages once when event messages mirror them', async t => {
   assert.equal(result.stats.assistantMessages, 1)
 })
 
+test('mixed logs keep unpaired events, pair mirrors once and retain repeated turns', async t => {
+  const { root } = setup(t, [
+    event('user_message', 'Original task'),
+    message('assistant', 'First step'), event('agent_message', 'First step'),
+    event('user_message', 'continue'), message('user', 'continue'),
+    event('agent_message', 'Second step'),
+    message('user', 'continue'), event('user_message', 'continue'),
+    event('agent_message', 'Unfinished work'), event('user_message', 'Wait for my approval'),
+  ])
+  const result = await readLocalChat({ codexHome: root, threadId: CHAT })
+  assert.equal(result.stats.userMessages, 4)
+  assert.equal(result.stats.assistantMessages, 3)
+  assert.match(result.summary, /最早可用的用户目标\nOriginal task/)
+  assert.match(result.summary, /Wait for my approval/)
+  assert.match(result.summary, /Unfinished work/)
+})
+
+test('mixed logs exclude analysis messages from events and replacement history', async t => {
+  const { root } = setup(t, [
+    message('user', 'Task'), message('assistant', 'Progress'),
+    { type: 'event_msg', payload: { type: 'agent_message', phase: 'analysis', message: 'Hidden event' } },
+    { type: 'compacted', payload: { replacement_history: [null, { ...message('assistant', 'Hidden replacement').payload, phase: 'analysis' }, message('assistant', 'Saved milestone').payload] } },
+  ])
+  const result = await readLocalChat({ codexHome: root, threadId: CHAT })
+  assert.doesNotMatch(result.summary, /Hidden/)
+  assert.match(result.summary, /Saved milestone/)
+})
+
+test('workspace context alongside user text does not turn a mirror into another request', async t => {
+  const request = message('user', 'Continue the tests')
+  request.payload.content.unshift({ type: 'input_text', text: '<environment_context>workspace details</environment_context>' })
+  const { root } = setup(t, [request, event('user_message', 'Continue the tests')])
+  const result = await readLocalChat({ codexHome: root, threadId: CHAT })
+  assert.equal(result.stats.userMessages, 1)
+  assert.doesNotMatch(result.summary, /workspace details/)
+  assert.match(result.summary, /Continue the tests/)
+})
+
+test('block indentation survives mirror matching, and new turns reset the match', async t => {
+  const request = message('user', 'if ready:')
+  request.payload.content.push({ type: 'input_text', text: '    run()' })
+  const { root } = setup(t, [request, event('user_message', 'if ready:\n    run()'),
+    event('user_message', 'Continue'), event('task_started'), message('user', 'Continue')])
+  const result = await readLocalChat({ codexHome: root, threadId: CHAT })
+  assert.match(result.summary, /最早可用的用户目标\nif ready:\n    run\(\)/)
+  assert.equal(result.stats.userMessages, 3)
+  assert.equal(result.summary.split('Continue').length - 1, 2)
+})
+
 test('falls back to event messages and reads archived logs', async t => {
   const { root } = setup(t, [event('user_message', 'Need a report'), event('agent_message', 'Drafted report')], { archived: true })
   assert.deepEqual(await listLocalChats({ codexHome: root }), [])
   const result = await readLocalChat({ codexHome: root, threadId: CHAT })
   assert.match(result.summary, /Need a report/)
   assert.equal(result.stats.userMessages, 1)
+})
+
+test('log headers also exclude archived and background sources without a database', async context => {
+  const { root, log } = setup(context)
+  const writeHeader = metadata => fs.writeFileSync(log, JSON.stringify({ type: 'session_meta', payload: { id: CHAT, cwd: root, ...metadata } }) + '\n')
+  for (const metadata of [
+    { source: { subagent: { thread_spawn: { parent_thread_id: OTHER } } } },
+    { source: 'exec' }, { thread_source: 'subagent' }, { source: { subagent: { other: 'guardian_review' } } },
+    { archived: true }, { archived_at: 1796086800 },
+  ]) {
+    writeHeader(metadata)
+    assert.deepEqual(await listLocalChats({ codexHome: root }), [])
+    await assert.rejects(readLocalChat({ codexHome: root, threadId: CHAT, activeOnly: true }), /archived|unavailable/)
+  }
+  writeHeader({ source: 'vscode', thread_source: 'mcp_app_follow_up', forked_from_id: OTHER })
+  assert.deepEqual((await listLocalChats({ codexHome: root })).map(chat => chat.id), [CHAT])
 })
 
 test('ignores malformed tail and oversized lines while retaining later valid progress', async t => {

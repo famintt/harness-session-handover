@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { DesktopStore } from './desktop.mjs'
-import { listLocalChats, readLocalChat } from './local-history.mjs'
+import { excludedFromPicker, listLocalChats, localExcludedIds, readLocalChat } from './local-history.mjs'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX = 32 * 1024 * 1024
@@ -22,17 +22,23 @@ function write(file, value, immutable = false) {
 }
 function display(value) { return String(value ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/[\\`*_{}\[\]<>#|]/g, '\\$&') }
 function identity(entry) { return `${entry.hostId ?? 'local'}:${entry.id}` }
-function normalizeEntries(entries) {
+function codexEntry(item) { return item && (item.kind ?? 'codex') === 'codex' && (item.source ?? 'codex') === 'codex' }
+function normalizeEntries(entries, localExclusions = new Set()) {
   if (!Array.isArray(entries)) throw new Error('entries must be an array of native list results')
-  const result = [], seen = new Set()
+  const candidates = new Map()
   for (const item of entries) {
-    if (!item || item.archived === true || (item.source !== undefined && item.source !== 'codex')) continue
+    if (!codexEntry(item)) continue
     const entry = { id: id(item.id ?? item.threadId), title: item.title, hostId: item.hostId ?? 'local', cwd: item.cwd ?? null, updatedAt: item.updatedAt ?? null }
+    const key = identity(entry)
+    if (excludedFromPicker(item) || (entry.hostId === 'local' && localExclusions.has(entry.id))) candidates.set(key, null)
+    else if (!candidates.has(key)) candidates.set(key, entry)
+  }
+  const result = []
+  for (const entry of candidates.values()) {
+    if (!entry) continue
     if (typeof entry.title !== 'string' || !entry.title.trim() || typeof entry.hostId !== 'string' || !entry.hostId || /[\s\x00-\x1f]/.test(entry.hostId)) throw new Error('Native choices require the exact title and host identity')
     if (entry.cwd !== null && typeof entry.cwd !== 'string') throw new Error('Invalid source workspace')
-    const key = identity(entry)
-    if (seen.has(key)) continue
-    seen.add(key); result.push({ ...entry, number: result.length + 1 })
+    result.push({ ...entry, number: result.length + 1 })
   }
   return result
 }
@@ -45,12 +51,18 @@ export class CurrentChatPicker {
   }
   file(kind, value) { return path.join(this.directory, kind, `${id(value)}.json`) }
   async list(targetSessionId) {
-    return this.capture(targetSessionId, await listLocalChats({ codexHome: this.codexHome }), 'local')
+    return this.createSnapshot(targetSessionId, 'local', async () => normalizeEntries(await listLocalChats({ codexHome: this.codexHome })))
   }
-  async capture(targetSessionId, entries, kind = 'native') {
-    if (!['native', 'local'].includes(kind)) throw new Error('Unknown snapshot kind')
-    const target = id(targetSessionId), choices = normalizeEntries(entries)
+  async capture(targetSessionId, entries) {
+    return this.createSnapshot(targetSessionId, 'native', async () => {
+      const checkLocal = Array.isArray(entries) && entries.some(item => codexEntry(item) && (item.hostId ?? 'local') === 'local')
+      return normalizeEntries(entries, checkLocal ? await localExcludedIds(this.codexHome) : undefined)
+    })
+  }
+  async createSnapshot(targetSessionId, kind, loadChoices) {
+    const target = id(targetSessionId)
     return this.locks.locked(lockKey(`list:${target}`), async () => {
+      const choices = await loadChoices()
       const snapshot = { version: 1, snapshotId: randomUUID(), targetSessionId: target, kind, codexHome: this.codexHome, createdAt: new Date().toISOString(), entries: choices }
       write(this.file('snapshots', snapshot.snapshotId), snapshot, true)
       write(this.file('latest', target), { version: 1, targetSessionId: target, snapshotId: snapshot.snapshotId })
@@ -76,18 +88,27 @@ export class CurrentChatPicker {
     if (entry.id === target) throw new Error('The source and current target chat must differ')
     return { snapshot, source: entry }
   }
+  async requireActive(source) {
+    if (source.hostId === 'local' && (await localExcludedIds(this.codexHome, source.id)).has(source.id)) throw new Error('Selected source is archived or is a background thread; list again')
+  }
+  async resolveActive(target, selection, snapshotId) {
+    const { snapshot, source } = this.resolve(target, selection, snapshotId)
+    await this.requireActive(source)
+    const { entries, ...identity } = snapshot
+    return { snapshot: identity, source }
+  }
   async choose(target, selection, snapshotId) {
     const resolved = this.resolve(target, selection, snapshotId)
     if (resolved.snapshot.kind !== 'local') throw new Error('Read this native source with read_thread, then accept its summary into the current chat')
-    return this.consume(resolved, async () => {
-      if (!(await listLocalChats({ codexHome: this.codexHome })).some(entry => entry.id === resolved.source.id)) throw new Error('Selected source is missing or archived; list again')
-      return readLocalChat({ threadId: resolved.source.id, codexHome: this.codexHome })
-    })
+    return this.consume(resolved, () => readLocalChat({ threadId: resolved.source.id, codexHome: this.codexHome, activeOnly: true }))
   }
   async acceptNative(target, selection, snapshotId, { summary, cwd } = {}) {
     const resolved = this.resolve(target, selection, snapshotId)
     if (resolved.snapshot.kind !== 'native') throw new Error('Local choices must be read with choose')
-    return this.consume(resolved, async () => ({ summary, cwd }))
+    return this.consume(resolved, async () => {
+      await this.requireActive(resolved.source)
+      return { summary, cwd }
+    })
   }
   async consume({ snapshot, source }, load) {
     const pair = lockKey(`${snapshot.targetSessionId}:${identity(source)}`)

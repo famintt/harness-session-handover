@@ -25,7 +25,7 @@ export async function* readJsonLines(file, warning) {
   }
   if (!oversized && pending.length) { const row = decode(pending); if (row) yield row }
 }
-async function files(home) {
+async function files(home, selectedId) {
   let root, directories
   // Resolve the configured root with the same API used for descendants. On
   // Windows, a short path or junction may otherwise differ from their realpath.
@@ -40,9 +40,11 @@ async function files(home) {
     if (!inside(root, folder)) continue
     for (const entry of await fs.promises.readdir(folder, { withFileTypes: true })) {
       if (!entry.isFile() || entry.isSymbolicLink() || !entry.name.endsWith('.jsonl') || !UUID.test(entry.name.slice(0, -6))) continue
+      const sessionId = entry.name.slice(0, -6).toLowerCase()
+      if (selectedId && sessionId !== selectedId) continue
       const file = await fs.promises.realpath(path.join(folder, entry.name))
       if (!inside(root, file)) continue
-      result.push({ id: entry.name.slice(0, -6).toLowerCase(), file, modified: (await fs.promises.stat(file)).mtimeMs })
+      result.push({ id: sessionId, file, modified: (await fs.promises.stat(file)).mtimeMs })
     }
   }
   return result.sort((a, b) => b.modified - a.modified || a.id.localeCompare(b.id) || a.file.localeCompare(b.file))
@@ -74,7 +76,8 @@ async function vscodeArchives(storagePaths) {
       const { DatabaseSync } = await import('node:sqlite')
       db = new DatabaseSync(file, { readOnly: true })
       for (const row of db.prepare("SELECT value FROM ItemTable WHERE lower(key) = 'anthropic.claude-code'").all()) {
-        const state = JSON.parse(row.value)
+        const value = row.value instanceof Uint8Array ? new TextDecoder('utf-8', { fatal: true }).decode(row.value) : row.value
+        const state = JSON.parse(value)
         if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error('Invalid extension state')
         if (state.hiddenSessionIds === undefined) continue
         if (!Array.isArray(state.hiddenSessionIds) || state.hiddenSessionIds.some(id => typeof id !== 'string')) throw new Error('Invalid archived session IDs')
@@ -105,7 +108,10 @@ async function archiveRecord(candidate) {
     if (typeof value?.archived !== 'boolean' || typeof value.at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/.test(value.at)) return null
     const at = Date.parse(value.at), calendar = Date.parse(value.at.slice(0, 10) + 'T00:00:00Z')
     return Number.isFinite(at) && Number.isFinite(calendar) && new Date(calendar).toISOString().slice(0, 10) === value.at.slice(0, 10) ? { archived: value.archived, at } : null
-  } catch { return null } finally { await handle?.close() }
+  } catch (error) {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return null
+    throw error
+  } finally { await handle?.close() }
 }
 function pastedText(value) {
   // The host's stored-prompt title classifier unwraps the persisted paste form.
@@ -115,18 +121,19 @@ function activityTimestamp(row) {
   if (!row || typeof row !== 'object' || typeof row.timestamp !== 'string') return null
   let content, origin
   const falseOrAbsent = (object, names) => names.every(name => object[name] === undefined || object[name] === false)
+  if (!falseOrAbsent(row, ['isCompactSummary', 'isSidechain', 'isVirtual', 'isVisibleInTranscriptOnly', 'isMeta', 'textNotTyped', 'handedOff', 'queueSkipAttachments'])) return null
+  if (['persist', 'wakeupSource', 'scheduledTaskId'].some(key => row[key] !== undefined)) return null
+  if (row.toolUseResult !== undefined && row.toolUseResult !== null) return null
+  if (row.turnOrigin !== undefined && row.turnOrigin !== 'human') return null
+  if (row.origin !== undefined && row.origin?.kind !== 'human') return null
   if (row.type === 'user') {
     if (!row.message || typeof row.message !== 'object') return null
-    if (!falseOrAbsent(row, ['isCompactSummary', 'isSidechain', 'isVirtual', 'isVisibleInTranscriptOnly', 'isMeta', 'textNotTyped', 'handedOff', 'queueSkipAttachments'])) return null
-    if (['persist', 'wakeupSource', 'scheduledTaskId'].some(key => row[key] !== undefined)) return null
-    if (row.toolUseResult !== undefined && row.toolUseResult !== null) return null
     if (row.promptSource !== undefined && typeof row.promptSource !== 'string') return null
-    if (row.turnOrigin !== undefined && !['human', 'sdk', 'unknown'].includes(row.turnOrigin)) return null
     content = row.message.content; origin = row.origin
   } else if (row.type === 'attachment' && row.attachment?.type === 'queued_command') {
-    if (!falseOrAbsent(row, ['isSidechain']) || !falseOrAbsent(row.attachment, ['isMeta'])) return null
+    if (!falseOrAbsent(row.attachment, ['isMeta'])) return null
     if (row.attachment.commandMode !== undefined && !['prompt', 'bash'].includes(row.attachment.commandMode)) return null
-    content = row.attachment.prompt; origin = row.attachment.origin
+    content = row.attachment.prompt; origin = row.attachment.origin === undefined ? row.origin : row.attachment.origin
   } else return null
   if (origin !== undefined && origin?.kind !== 'human') return null
   const blocks = typeof content === 'string' ? [{ type: 'text', text: content }]
@@ -144,6 +151,11 @@ function activityTimestamp(row) {
   if (!typed && !blocks.some(block => block.type === 'image' || block.type === 'document')) return null
   const timestamp = Date.parse(row.timestamp)
   return Number.isFinite(timestamp) ? timestamp : null
+}
+function queuedPrompt(row) {
+  if (row.attachment.commandMode === 'bash' || activityTimestamp(row) === null) return ''
+  const text = textOf(row.attachment.prompt).trim()
+  return /^<(?:command-name|command-message|bash-input|local-command-stdout|system-reminder)[\s>]/.test(text) ? '' : text
 }
 async function nativeArchived(candidate) {
   const record = await archiveRecord(candidate)
@@ -184,25 +196,54 @@ async function metadata(candidate) {
   if (!cwd) throw new Error('本地会话缺少可验证的绝对工作目录')
   return { id: candidate.id, cwd, title: title || candidate.id, model, permissionMode, updatedAt: new Date(candidate.modified).toISOString() }
 }
-export async function listClaudeChats({ claudeHome, limit, excludeSessionId, archivedSessionIds = [], vscodeStoragePaths } = {}) {
+async function usesConfiguredHistory(claudeHome) {
+  const requested = rootDir(claudeHome), configured = rootDir()
+  if (path.relative(requested, configured) === '') return true
+  try {
+    const actual = await fs.promises.realpath(path.join(requested, 'projects'))
+    const original = await fs.promises.realpath(path.join(configured, 'projects'))
+    return path.relative(actual, original) === ''
+  } catch (error) {
+    if (error.code === 'ENOENT') return false
+    throw error
+  }
+}
+async function excludedSessionIds({ claudeHome, limit, excludeSessionId, archivedSessionIds = [], vscodeStoragePaths }) {
   if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw new Error('limit must be a positive safe integer')
   if (excludeSessionId !== undefined && (typeof excludeSessionId !== 'string' || !UUID.test(excludeSessionId))) throw new Error('excludeSessionId must be a valid session ID')
   if (!(Array.isArray(archivedSessionIds) || archivedSessionIds instanceof Set) || [...archivedSessionIds].some(id => typeof id !== 'string' || !UUID.test(id))) throw new Error('archivedSessionIds must contain valid session IDs')
   if (vscodeStoragePaths !== undefined && (!Array.isArray(vscodeStoragePaths) || vscodeStoragePaths.some(file => typeof file !== 'string' || !path.isAbsolute(file)))) throw new Error('vscodeStoragePaths must contain absolute database paths')
   // Alternate transcript roots are isolated by default (including fixtures).
   // Callers can explicitly supply editor storage paths or known archived IDs.
-  const discoverEditor = rootDir(claudeHome) === rootDir()
-  const archived = await vscodeArchives(vscodeStoragePaths ?? (discoverEditor ? defaultVscodeStoragePaths() : []))
+  const archived = await vscodeArchives(vscodeStoragePaths ?? (await usesConfiguredHistory(claudeHome) ? defaultVscodeStoragePaths() : []))
   for (const id of archivedSessionIds) archived.add(id.toLowerCase())
+  if (excludeSessionId) archived.add(excludeSessionId.toLowerCase())
+  return archived
+}
+async function recheckArchives(listed, options) {
+  const visible = []
+  for (const entry of listed) {
+    try { if (!await nativeArchived(entry.candidate)) visible.push(entry) } catch { continue }
+  }
+  if (!visible.length) return []
+  const latestExcluded = await excludedSessionIds(options)
+  return visible.filter(entry => !latestExcluded.has(entry.candidate.id))
+}
+export async function listClaudeChats(options = {}) {
+  const { claudeHome, limit } = options
+  const excluded = await excludedSessionIds(options)
   const candidates = await files(claudeHome), counts = new Map()
   for (const candidate of candidates) counts.set(candidate.id, (counts.get(candidate.id) || 0) + 1)
-  const result = []
+  let listed = []
   for (const candidate of candidates) {
-    if (counts.get(candidate.id) !== 1 || candidate.id === excludeSessionId?.toLowerCase() || archived.has(candidate.id)) continue
-    try { if (!await nativeArchived(candidate)) result.push(await metadata(candidate)) } catch { /* Bad/foreign logs never become selectable. */ }
-    if (limit !== undefined && result.length >= limit) break
+    if (counts.get(candidate.id) !== 1 || excluded.has(candidate.id)) continue
+    try { if (!await nativeArchived(candidate)) listed.push({ candidate, chat: await metadata(candidate) }) } catch { /* Bad/foreign logs never become selectable. */ }
+    if (listed.length === limit) {
+      listed = await recheckArchives(listed, options)
+      if (listed.length === limit) return listed.map(entry => entry.chat)
+    }
   }
-  return result
+  return (await recheckArchives(listed, options)).map(entry => entry.chat)
 }
 export async function createClaudeChatSnapshot(options = {}) {
   const chats = await listClaudeChats(options)
@@ -222,16 +263,28 @@ export function resolveClaudeChatSelection(snapshot, selection) {
   if (!entry) throw new Error('请选择刚才列表中的编号或完整会话 ID；不会改用其他聊天')
   return { ...entry }
 }
-export async function readClaudeChat({ sessionId, claudeHome, note = '' } = {}) {
-  if (!UUID.test(sessionId ?? '')) throw new Error('请选择有效的 Claude Code 会话 ID')
-  const matches = (await files(claudeHome)).filter(x => x.id === sessionId.toLowerCase())
+async function selectedFile(claudeHome, selectedId, filters, expectedFile) {
+  const matches = await files(claudeHome, selectedId)
+  if (filters) {
+    const excluded = await excludedSessionIds({ claudeHome, ...filters })
+    if (matches.length !== 1 || (expectedFile && matches[0].file !== expectedFile) || excluded.has(selectedId) || await nativeArchived(matches[0])) throw new Error('The selected source is missing or archived; choose again from /handoff')
+  }
   if (matches.length !== 1) throw new Error(matches.length ? '存在多个同 ID 的本地记录，不能确定来源' : '找不到所选会话的本地记录；不会改用其他聊天')
-  const candidate = matches[0], source = await metadata(candidate), buffer = new RecoveryText()
+  return matches[0]
+}
+export async function readClaudeChat({ sessionId, claudeHome, note = '', activeOnly = false, ...filters } = {}) {
+  if (typeof sessionId !== 'string' || !UUID.test(sessionId)) throw new Error('请选择有效的 Claude Code 会话 ID')
+  const selectedId = sessionId.toLowerCase()
+  const candidate = await selectedFile(claudeHome, selectedId, activeOnly ? filters : null)
+  const source = await metadata(candidate), buffer = new RecoveryText()
   const warnings = [], seen = new Set()
-  let malformed = 0, oversized = 0
+  let malformed = 0, oversized = 0, lastPrompt
   for await (const row of readJsonLines(candidate.file, kind => kind === 'malformed' ? malformed++ : oversized++)) {
-    if (row.isSidechain || !['user', 'assistant', 'system'].includes(row.type)) continue
-    if (String(row.sessionId).toLowerCase() !== source.id) throw new Error('记录包含其他会话，已停止读取')
+    const queued = row.type === 'attachment' && row.attachment?.type === 'queued_command'
+    if (row.isSidechain || (!queued && !['user', 'assistant', 'system'].includes(row.type))) continue
+    const queuedText = queued ? queuedPrompt(row) : ''
+    if (queued && !queuedText) continue
+    if ((!queued || row.sessionId !== undefined) && String(row.sessionId).toLowerCase() !== source.id) throw new Error('记录包含其他会话，已停止读取')
     // UUIDs de-duplicate replayed messages with a bounded cache.
     if (row.uuid && seen.has(row.uuid)) continue
     if (row.uuid) { seen.add(row.uuid); if (seen.size > 4096) seen.delete(seen.values().next().value) }
@@ -239,11 +292,20 @@ export async function readClaudeChat({ sessionId, claudeHome, note = '' } = {}) 
     if (['acceptEdits','auto','manual','dontAsk','plan'].includes(row.permissionMode)) source.permissionMode = row.permissionMode
     if (row.type === 'system') continue
     const content = row.message?.content
-    if (!row.isMeta || row.isCompactSummary) buffer.add(row.type, textOf(content), row.isCompactSummary === true)
-    if (Array.isArray(content)) for (const block of content) {
+    const text = queuedText || textOf(content).trim()
+    if (queued || (row.type === 'user' && text && !row.isMeta && !row.isCompactSummary)) {
+      const timestamp = Date.parse(row.timestamp)
+      if (lastPrompt && lastPrompt.queued !== queued && lastPrompt.timestamp === timestamp && lastPrompt.text === text) lastPrompt = undefined
+      else {
+        lastPrompt = { queued, timestamp, text }
+        buffer.add('user', text)
+      }
+    } else if (!row.isMeta || row.isCompactSummary) buffer.add(row.type, text, row.isCompactSummary === true)
+    if (!queued && Array.isArray(content)) for (const block of content) {
       if (block?.type === 'tool_result') buffer.add('tool', textOf(block.content))
     }
   }
+  if (activeOnly) await selectedFile(claudeHome, selectedId, filters, candidate.file)
   if (malformed) warnings.push(`${malformed} 行无效或未写完整，已跳过`)
   if (oversized) warnings.push(`${oversized} 行过大，已跳过附件或输出`)
   if (!buffer.first && !buffer.compact) throw new Error('记录中没有可交接的用户目标或压缩摘要')

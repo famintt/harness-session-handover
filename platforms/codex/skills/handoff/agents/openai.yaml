@@ -1,6 +1,6 @@
 interface:
   display_name: "Harness session handover"
   short_description: "列出未归档聊天，选编号后读取旧记录，在当前聊天接着做"
-  default_prompt: "使用 $handoff，列出所有未归档聊天并编号；等我选择后读取该聊天历史，在当前聊天接续。"
+  default_prompt: "使用 $handoff，运行插件的 current-chat-picker.mjs，只展示本次过滤后的未归档主聊天编号列表。等我选择后读取该聊天历史，在当前聊天接续。"
 policy:
   allow_implicit_invocation: true

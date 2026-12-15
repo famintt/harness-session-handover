@@ -58,7 +58,7 @@ export function installHandoffAlias({ claudeHome = process.env.CLAUDE_CONFIG_DIR
     if (current === next) return { status: 'unchanged', path: file, pluginRoot: root }
     // A failed second write leaves a hash mismatch: the next run refuses to overwrite.
     write(file, next)
-    write(manifest, JSON.stringify({ owner: OWNER, version: '1.5.0', pluginRoot: root, sha256: hash(next) }, null, 2) + '\n')
+    write(manifest, JSON.stringify({ owner: OWNER, version: '1.5.1', pluginRoot: root, sha256: hash(next) }, null, 2) + '\n')
     return { status: current === null ? 'installed' : 'updated', path: file, pluginRoot: root }
   } finally { fs.closeSync(lockFd); fs.unlinkSync(lock) }
 }

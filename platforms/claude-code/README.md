@@ -1,4 +1,4 @@
-# Harness session handover · Claude Code 1.5.0
+# Harness session handover · Claude Code 1.5.1
 
 在新聊天输入 `/handoff`，由本地插件列出所有可读取、未归档的主会话，每项带序号。输入 `/handoff 3`，或告诉当前模型“继续第 3 个”，即可选定来源并在当前聊天继续。列出和读取记录不请求旧模型，即使旧聊天彻底卡住也可接手。
 
@@ -21,7 +21,7 @@
 
 运行需要 Node.js 22.x（≥22.19）或 ≥24，不需要 `npm install`。聊天内的原生命令需要宿主支持插件 modules 与 `command.register`。选择后优先使用带用户动作授权的 `prompt.submit`；宿主明确禁止在命令处理器提交时，通过命令的上下文结果载入摘要，等待下一条普通用户消息。其他拒绝或失败不会改走这条路径，也不会自动重试。旧宿主仍可独立运行本地恢复面板。
 
-从 GitHub 市场安装：
+使用以下命令从 GitHub 添加插件市场并安装。离线安装可从 [GitHub Release](https://github.com/famintt/harness-session-handover/releases/tag/v1.5.1) 下载 `harness-session-handover-claude-code-1.5.1.zip`，按本节的离线安装步骤加载。
 
 ```sh
 claude plugin marketplace add famintt/harness-session-handover
@@ -71,7 +71,7 @@ claude plugin uninstall session-handoff@session-handoff
 
 ## 用恢复面板交接
 
-1. 下载 Release 中的 `harness-session-handover-claude-code-1.5.0.zip` 并解压，进入其中的 `harness-session-handover/`。Windows 双击该目录中的 `open-handoff-panel.cmd`；其他系统，或从源码仓库的 `platforms/claude-code/` 运行时，在相应目录执行 `node bin/claude-recover.mjs panel --open`。保持服务窗口运行。
+1. 解压 `harness-session-handover-claude-code-1.5.1.zip`，进入其中的 `harness-session-handover/`。Windows 双击该目录中的 `open-handoff-panel.cmd`。其他系统，或从源码仓库的 `platforms/claude-code/` 运行时，在相应目录执行 `node bin/claude-recover.mjs panel --open`。保持服务窗口运行。
 2. 在打开的本地页面选择来源聊天，核对工作目录。可填写备注，如“继续最后一个导出错误”。列表显示所有可读取的未归档主会话，并带序号。
 3. “仅保存交接”会生成本地摘要，不打开聊天。需要继续时，先停止旧运行，在 VS Code 打开原项目，再勾选停止确认。
 4. 默认点击“保存并在 VS Code 新开聊天”。程序保存文档，再通过 `vscode://anthropic.claude-code/open?prompt=...` 请求打开新聊天草稿。

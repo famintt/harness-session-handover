@@ -67,6 +67,20 @@ test('numeric selection queues one explicit continuation and marks accepted with
   assert.equal(f.fallthrough, 0)
 })
 
+test('an uppercase host UUID matches the canonical picker receipt without allowing self-selection', async () => {
+  const sessionId = 'ABCDEFAB-1234-4123-8123-123456789ABC'
+  const canonical = sessionId.toLowerCase()
+  const choice = { ...prepared(), targetSessionId: canonical }
+  const host = await fixture({ sessionId, process: argv => json(argv[2] === 'choose' ? choice : { status: 'accepted' }) })
+  await host.run('1')
+  assert.equal(host.submissions.length, 1)
+  assert.deepEqual(host.calls.map(call => call.argv[4]), [canonical, canonical])
+  assert.equal(host.calls[1].argv.at(-1), 'accepted')
+  const self = await fixture({ sessionId: canonical, process: () => json({ ...choice, sourceSessionId: sessionId }) })
+  await self.run('1')
+  assert.equal(self.submissions.length, 0)
+})
+
 test('duplicate or invalid source selection never injects another prompt', async () => {
   for (const selection of [{ status: 'already-selected' }, { ...prepared(), sourceSessionId: target }, { ...prepared(), targetSessionId: original }]) {
     const f = await fixture({ process: () => json(selection) })

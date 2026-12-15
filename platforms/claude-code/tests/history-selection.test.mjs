@@ -29,7 +29,7 @@ function fixture(t) {
   const database = state => {
     const file = path.join(root, 'state.vscdb'), db = new DatabaseSync(file)
     db.exec('CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)')
-    db.prepare('INSERT INTO ItemTable(key,value) VALUES (?,?)').run('Anthropic.claude-code', typeof state === 'string' ? state : JSON.stringify(state))
+    db.prepare('INSERT INTO ItemTable(key,value) VALUES (?,?)').run('Anthropic.claude-code', typeof state === 'string' || Buffer.isBuffer(state) ? state : JSON.stringify(state))
     db.close()
     return file
   }
@@ -70,6 +70,9 @@ test('only later eligible human input reactivates a native archive', async t => 
     [{ timestamp: AFTER, origin: { kind: 'human' } }, true],
     [{ timestamp: AFTER, origin: { kind: 'sdk' } }, false],
     [{ timestamp: AFTER, origin: { kind: 'unknown' } }, false],
+    [{ timestamp: AFTER, turnOrigin: 'sdk' }, false],
+    [{ timestamp: AFTER, turnOrigin: 'unknown' }, false],
+    [{ timestamp: AFTER, turnOrigin: 'human' }, true],
     [{ timestamp: AFTER, isMeta: true }, false],
     [{ timestamp: AFTER, isSidechain: true }, false],
     [{ timestamp: AFTER, isCompactSummary: true }, false],
@@ -112,6 +115,90 @@ test('queued human commands reactivate archives but queued metadata and SDK prom
   assert.deepEqual((await listClaudeChats({ claudeHome: f.claudeHome })).map(value => value.id), [id(1), id(4)])
 })
 
+test('a queued attachment flagged as metadata or SDK activity on the outer row cannot unarchive a chat', async context => {
+  const { claudeHome, chat, row, archive } = fixture(context)
+  const flags = [{ origin: { kind: 'sdk' } }, { isMeta: true }, { turnOrigin: 'sdk' }, { scheduledTaskId: 'scheduled' }]
+  for (const [index, extra] of flags.entries()) {
+    const sessionId = id(index + 1)
+    chat(index + 1, [row(sessionId), { type: 'attachment', sessionId, timestamp: AFTER, attachment: { type: 'queued_command', prompt: 'automatic prompt' }, ...extra }])
+    archive(index + 1)
+  }
+  assert.deepEqual(await listClaudeChats({ claudeHome }), [])
+})
+
+test('an archive marker that cannot be opened does not make the source selectable', async context => {
+  const { claudeHome, chat, archive } = fixture(context)
+  chat(1); chat(2); archive(1)
+  const open = fs.promises.open
+  context.mock.method(fs.promises, 'open', async (file, ...args) => {
+    if (path.basename(file) === 'archived.json') throw Object.assign(new Error('archive marker unavailable'), { code: 'EBUSY' })
+    return open(file, ...args)
+  })
+  const chats = await listClaudeChats({ claudeHome })
+  assert.deepEqual(chats.map(chat => chat.id), [id(2)])
+  await assert.rejects(readClaudeChat({ claudeHome, sessionId: id(1), activeOnly: true }), /archive marker unavailable|missing or archived/)
+  assert.equal((await readClaudeChat({ claudeHome, sessionId: id(1) })).id, id(1))
+})
+
+test('native and editor archives applied while reading later titles stay out of the numbered snapshot', async context => {
+  const { claudeHome, chat, archive, database } = fixture(context)
+  chat(1); chat(2); chat(3)
+  const storage = database({ hiddenSessionIds: [] })
+  const createReadStream = fs.createReadStream
+  context.mock.method(fs, 'createReadStream', (file, ...args) => {
+    if (path.basename(file) === `${id(3)}.jsonl`) {
+      archive(1)
+      const editor = new DatabaseSync(storage)
+      try { editor.prepare('UPDATE ItemTable SET value = ?').run(JSON.stringify({ hiddenSessionIds: [id(2)] })) }
+      finally { editor.close() }
+    }
+    return createReadStream(file, ...args)
+  })
+  const snapshot = await createClaudeChatSnapshot({ claudeHome, vscodeStoragePaths: [storage] })
+  assert.deepEqual(snapshot.entries.map(entry => [entry.number, entry.id]), [[1, id(3)]])
+})
+
+test('the display limit is filled with active chats after a mid-list archive', async context => {
+  const { claudeHome, chat, archive } = fixture(context)
+  chat(1); chat(2); chat(3); chat(4)
+  const createReadStream = fs.createReadStream
+  context.mock.method(fs, 'createReadStream', (file, ...args) => {
+    if (path.basename(file) === `${id(2)}.jsonl`) archive(1)
+    return createReadStream(file, ...args)
+  })
+  const snapshot = await createClaudeChatSnapshot({ claudeHome, limit: 2 })
+  assert.deepEqual(snapshot.entries.map(entry => [entry.number, entry.id]), [[1, id(2)], [2, id(3)]])
+})
+
+test('the queued human prompt that reactivated an archive is preserved in the summary', async t => {
+  const { claudeHome, chat, row, archive } = fixture(t)
+  const sessionId = id(1)
+  const queued = (prompt, extra = {}) => ({ type: 'attachment', sessionId, timestamp: AFTER, attachment: { type: 'queued_command', prompt, origin: { kind: 'human' }, ...extra } })
+  chat(1, [row(sessionId), queued([{ type: 'text', text: 'Keep the latest correction' }, { type: 'thinking', text: 'omit reasoning' }]),
+    queued('omit metadata', { isMeta: true }), queued('omit SDK prompt', { origin: { kind: 'sdk' } }),
+    queued('omit shell command', { commandMode: 'bash' }), queued('<command-name>/omit</command-name>'),
+    queued('<bash-input>omit</bash-input>'), queued('<command-message>omit</command-message>'),
+    queued('<system-reminder>omit</system-reminder>'), { ...queued('omit SDK origin'), origin: { kind: 'sdk' } },
+    queued([{ type: 'tool_result', content: 'omit result' }]), { ...queued('omit sidechain'), isSidechain: true }])
+  archive(1)
+  assert.deepEqual((await listClaudeChats({ claudeHome })).map(entry => entry.id), [sessionId])
+  const source = await readClaudeChat({ claudeHome, sessionId })
+  assert.equal(source.stats.userMessages, 2)
+  assert.match(source.summary, /Keep the latest correction/)
+  assert.doesNotMatch(source.summary, /omit/)
+})
+
+test('queued and regular copies count once while repeated user messages remain distinct', async t => {
+  const { claudeHome, chat, row } = fixture(t)
+  const sessionId = id(1), prompt = 'Continue with the saved settings'
+  const queued = { type: 'attachment', sessionId, timestamp: AFTER, attachment: { type: 'queued_command', prompt, commandMode: 'prompt' } }
+  const normal = row(sessionId, { timestamp: '2026-12-03T10:00:00Z', message: { content: prompt } })
+  chat(1, [row(sessionId), queued, normal, { ...normal, timestamp: '2026-12-04T00:00:00Z' }])
+  const source = await readClaudeChat({ claudeHome, sessionId })
+  assert.equal(source.stats.userMessages, 3)
+  assert.equal(source.summary.split(prompt).length - 1, 2)
+})
+
 test('archive reactivation follows host head/tail windows, not transcript mtime', async t => {
   const f = fixture(t)
   const pad = sessionId => f.row(sessionId, { type: 'assistant', message: { content: 'x'.repeat(70000) } })
@@ -130,6 +217,14 @@ test('VS Code hiddenSessionIds are honored independently of native reactivation,
   const chats = await listClaudeChats({ claudeHome: f.claudeHome, vscodeStoragePaths: [database], limit: 1 })
   assert.deepEqual(chats.map(value => value.id), [id(3)])
   assert.deepEqual(fs.readFileSync(database), before)
+})
+
+test('VS Code archive state stored as a UTF-8 SQLite BLOB is honored', async t => {
+  const { claudeHome, chat, database } = fixture(t)
+  chat(1); chat(2)
+  const file = database(Buffer.from(JSON.stringify({ hiddenSessionIds: [id(1)], title: '本地聊天' })))
+  const chats = await listClaudeChats({ claudeHome, vscodeStoragePaths: [file] })
+  assert.deepEqual(chats.map(entry => entry.id), [id(2)])
 })
 
 test('explicit archive IDs and storage paths are validated, and broken existing databases fail visibly', async t => {
@@ -151,6 +246,27 @@ test('alternate Claude homes do not implicitly inspect the real VS Code database
   process.env.VSCODE_PORTABLE = path.join(f.root, 'portable')
   t.after(() => { if (prior === undefined) delete process.env.VSCODE_PORTABLE; else process.env.VSCODE_PORTABLE = prior })
   assert.equal((await listClaudeChats({ claudeHome: f.claudeHome })).length, 1)
+})
+
+test('aliases of the configured Claude home still honor VS Code hidden chats', async context => {
+  const { root, claudeHome, chat, database } = fixture(context)
+  const alias = path.join(root, 'alias')
+  try { fs.symlinkSync(claudeHome, alias, process.platform === 'win32' ? 'junction' : 'dir') }
+  catch (error) { if (['EPERM', 'EACCES'].includes(error.code)) { context.skip('symlinks unavailable'); return } throw error }
+  context.mock.method(os, 'homedir', () => root)
+  for (const [name, value] of Object.entries({ CLAUDE_CONFIG_DIR: claudeHome, VSCODE_PORTABLE: root, APPDATA: root, XDG_CONFIG_HOME: root })) {
+    const prior = process.env[name]
+    process.env[name] = value
+    context.after(() => { if (prior === undefined) delete process.env[name]; else process.env[name] = prior })
+  }
+  chat(1); chat(2)
+  const storage = path.join(root, 'user-data', 'User', 'globalStorage')
+  fs.mkdirSync(storage, { recursive: true })
+  fs.copyFileSync(database({ hiddenSessionIds: [id(1)] }), path.join(storage, 'state.vscdb'))
+  const chats = await listClaudeChats({ claudeHome: alias })
+  assert.deepEqual(chats.map(chat => chat.id), [id(2)])
+  await assert.rejects(readClaudeChat({ claudeHome: alias, sessionId: id(1), activeOnly: true }), /missing or archived/)
+  assert.equal((await readClaudeChat({ claudeHome: alias, sessionId: id(1) })).id, id(1))
 })
 
 test('ambiguous IDs cannot be selected and current-chat exclusion is opt-in', async t => {

@@ -73,6 +73,53 @@ test('choose without snapshot uses this target latest listing and never an impli
   assert.equal(selected.sourceSessionId, B)
 })
 
+test('a display limit cannot displace a numbered source when a newer chat appears', async t => {
+  const fixtureData = fixture(t)
+  const picker = new ClaudePicker({ ...fixtureData.options, historyOptions: { limit: 1 } })
+  const listing = await picker.list(TARGET)
+  assert.deepEqual(listing.entries.map(entry => entry.id), [B])
+  fixtureData.seed(OTHER, 'Newer chat', 3000)
+  const selected = await picker.choose(TARGET, '1', listing.snapshotId)
+  assert.equal(selected.sourceSessionId, B)
+  assert.match(selected.prompt, /Original goal B/)
+})
+
+test('choosing one source only opens that transcript', async t => {
+  const { picker } = fixture(t)
+  const listing = await picker.list(TARGET)
+  const reads = t.mock.method(fs, 'createReadStream')
+  await picker.choose(TARGET, '1', listing.snapshotId)
+  const transcripts = reads.mock.calls.map(call => path.basename(call.arguments[0]))
+  assert.deepEqual([...new Set(transcripts)], [`${B}.jsonl`])
+})
+
+test('a source archived during extraction cannot leave a selection receipt', async context => {
+  const { picker, archive, stateDir } = fixture(context)
+  const listing = await picker.list(TARGET)
+  const open = fs.createReadStream
+  context.mock.method(fs, 'createReadStream', (...args) => {
+    const stream = open(...args)
+    stream.once('data', () => archive(B))
+    return stream
+  })
+  await assert.rejects(picker.choose(TARGET, '1', listing.snapshotId), /missing or archived/)
+  assert.equal(fs.existsSync(path.join(stateDir, 'selections')), false)
+})
+
+test('choosing rechecks excluded, archived and newly ambiguous sources before creating a receipt', async t => {
+  const { picker, options, claudeHome, file, stateDir } = fixture(t)
+  const listing = await picker.list(TARGET)
+  for (const historyOptions of [{ excludeSessionId: B.toUpperCase() }, { archivedSessionIds: new Set([B.toUpperCase()]) }]) {
+    const restarted = new ClaudePicker({ ...options, historyOptions })
+    await assert.rejects(restarted.choose(TARGET, '1', listing.snapshotId), /missing or archived/)
+  }
+  const duplicate = path.join(claudeHome, 'projects', 'duplicate')
+  fs.mkdirSync(duplicate)
+  fs.copyFileSync(file(B), path.join(duplicate, `${B.toUpperCase()}.jsonl`))
+  await assert.rejects(picker.choose(TARGET, '1', listing.snapshotId), /missing or archived/)
+  assert.equal(fs.existsSync(path.join(stateDir, 'selections')), false)
+})
+
 test('list includes the current chat but choose rejects itself, foreign targets and history roots', async t => {
   const f = fixture(t)
   f.seed(TARGET, 'Current chat', 3000)

@@ -46,12 +46,68 @@ test('panel picker hides archived index entries while explicit archived source r
   fs.appendFileSync(path.join(codexHome,'session_index.jsonl'),JSON.stringify({id:archived,thread_name:'Archived task',updated_at:'2026-12-08T10:00:00Z'})+'\n')
   const status=await service.status({globalView:true})
   assert.deepEqual(status.chats.map(chat=>chat.id),[source])
+  const inferred=await service.status({}, {threadId:archived})
+  assert.equal(inferred.source,null)
+  assert.deepEqual(inferred.chats.map(chat=>chat.id),[source])
+  await assert.rejects(service.prepare({}, {threadId:archived}), /missing or archived/)
   const explicit=await service.status({globalView:true,sourceThreadId:archived})
   assert.equal(explicit.source.id,archived)
   assert.deepEqual(explicit.chats.map(chat=>chat.id),[source])
   const saved=await service.prepare({sourceThreadId:archived})
   assert.match(saved.summary,/A saved archived task/)
   assert.equal(saved.phase,'prepared')
+})
+
+test('panel lists only active chats alongside subagent, exec and archived logs', async context => {
+  const { service, codexHome, root } = fixture(context)
+  fs.mkdirSync(path.join(codexHome, 'archived_sessions'))
+  for (const [id, origin, directory] of [
+    ['22222222-2222-4222-8222-222222222222', { subagent: { thread_spawn: { parent_thread_id: source, depth: 1 } } }, 'sessions'],
+    ['33333333-3333-4333-8333-333333333333', 'exec', 'sessions'],
+    ['44444444-4444-4444-8444-444444444444', 'cli', 'archived_sessions'],
+  ]) {
+    const metadata = { type: 'session_meta', payload: { id, cwd: root, source: origin } }
+    fs.writeFileSync(path.join(codexHome, directory, `${id}.jsonl`), JSON.stringify(metadata) + '\n')
+  }
+  const status = await service.status({ globalView: true })
+  assert.deepEqual(status.chats.map(chat => chat.id), [source])
+})
+
+test('MCP dropdown rechecks an archived source on refresh and before saving', async t => {
+  const { handle, codexHome, stateDir } = fixture(t)
+  const call = async name => (await handle(request('tools/call', { name, arguments: { globalView: true, sourceThreadId: source, activeOnly: true } }))).result
+  assert.equal((await call('session_handoff_status')).structuredContent.source.id, source)
+  const archived = path.join(codexHome, 'archived_sessions')
+  fs.mkdirSync(archived)
+  fs.renameSync(path.join(codexHome, 'sessions', `${source}.jsonl`), path.join(archived, `${source}.jsonl`))
+  const save = await call('session_handoff_prepare')
+  assert.equal(save.isError, true)
+  assert.match(save.content[0].text, /missing or archived/)
+  assert.equal(fs.existsSync(stateDir), false)
+  const refreshed = (await call('session_handoff_status')).structuredContent
+  assert.equal(refreshed.source, null)
+  assert.deepEqual(refreshed.chats, [])
+})
+
+test('dropdown removes a selection that became unavailable between listing and reading', async t => {
+  const { codexHome, stateDir } = fixture(t)
+  const other = '22222222-2222-4222-8222-222222222222'
+  const service = createPanelService({ codexHome, stateDir, list: async () => [{ id: source }, { id: other }], read: async () => { throw new Error('missing or archived') } })
+  const refreshed = await service.status({ sourceThreadId: source, activeOnly: true })
+  assert.equal(refreshed.source, null)
+  assert.deepEqual(refreshed.chats, [{ id: other }])
+})
+
+test('panel saves long and multiline titles as one bounded source label', async t => {
+  const { service, codexHome } = fixture(t)
+  for (const title of ['导出\r\n修复\t验证', '导出' + '详情'.repeat(150)]) {
+    fs.appendFileSync(path.join(codexHome, 'session_index.jsonl'), JSON.stringify({ id: source, thread_name: title }) + '\n')
+    const record = await service.prepare({ sourceThreadId: source })
+    assert.match(record.sourceTitle, /^继续：导出/)
+    assert.doesNotMatch(record.sourceTitle, /[\x00-\x1f\x7f]/)
+    assert.ok(record.sourceTitle.length <= 200)
+    assert.equal(record.phase, 'prepared')
+  }
 })
 
 test('fresh local extraction and maximum note fit durable limit',async t=>{

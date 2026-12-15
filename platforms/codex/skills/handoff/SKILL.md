@@ -13,7 +13,7 @@ The default is a receiving-chat picker: the user opens a new chat, invokes this 
 
 ## Choose the requested action
 
-- **Bare `$handoff`, a delivered literal `/handoff`, skill selection, or “交接继续” with no explicit new-chat request**: read [current-chat selection](references/current-chat.md), list all unarchived chats with fixed numbers, and wait for the user's source choice. Do not select the current or latest chat automatically.
+- **Bare `$handoff`, a delivered literal `/handoff`, skill selection, or “交接继续” with no explicit new-chat request**: follow [current-chat selection](references/current-chat.md). Run the installed `bin/current-chat-picker.mjs` using `capture` on active desktop history (`archived: false`) or `list` for local logs. Display only the returned `text` and wait for a number. Never list archived pages, raw history, sidebar items or index entries. If the picker fails, stop and report the error.
 - **`$handoff N` / “继续第 N 个” after a listing**: resolve N against that displayed snapshot, read the selected source, and continue the underlying task in this current chat. Do not create, open, switch, or message another chat.
 - **Explicit “把当前聊天交接到另一个新聊天” / “换个新聊天继续” / “handoff into a fresh chat”**: use the save-and-create workflow below. Save the latest progress, create a fresh chat, send the continuation as its initial prompt, and open it. This is authorization to create that one chat.
 - **“保存进度” / “只保存，不开新聊天”**: save a new snapshot and report its location. Do not create a chat.

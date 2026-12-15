@@ -27,7 +27,7 @@ export async function main(args = process.argv.slice(2)) {
   const picker = new CurrentChatPicker({ codexHome: options['codex-home'], stateDir: options['state-dir'] }), target = options['target-session']
   const result = command === 'list' ? await picker.list(target)
     : command === 'capture' ? await picker.capture(target, JSON.parse(readInput(options['entries-file'], 32 * 1024 * 1024)))
-      : command === 'resolve' ? picker.resolve(target, options.selection, options.snapshot)
+      : command === 'resolve' ? await picker.resolveActive(target, options.selection, options.snapshot)
         : command === 'choose' ? await picker.choose(target, options.selection, options.snapshot)
           : command === 'accept' ? await picker.acceptNative(target, options.selection, options.snapshot, { summary: readInput(options['summary-file'], 100 * 1024), cwd: options.cwd })
             : await picker.mark(target, options.record, options.outcome)

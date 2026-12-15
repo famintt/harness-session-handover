@@ -33,6 +33,46 @@ function timestamp(value) {
   return Number.isFinite(numeric) && Math.abs(numeric) <= 8.64e15 ? numeric : 0
 }
 
+function firstUserText(events) {
+  for (const event of events) {
+    if (event.type !== 'user/message') continue
+    const message = event.data?.message ?? event.data
+    if (message?.source && message.source.kind !== 'user') continue
+    const text = textOf(message?.content)
+    if (text.trim()) return text
+  }
+  return ''
+}
+
+function surfaceMessage(event) {
+  if (event.type === 'user/message') return event.data
+  if (event.type === 'assistant/message' || event.type === 'tool/result') return event.data?.message
+}
+
+async function readHistory(query, id, { withMessages = false } = {}) {
+  if (typeof query.inspectSession === 'function') {
+    return query.inspectSession(id, session => ({
+      id: session.id, header: session.header, events: session.snapshotEvents(),
+      messages: withMessages ? session.deriveMessages() : [],
+    }))
+  }
+  const observation = await query.observeSession(id, { projectionMode: 'none' })
+  try {
+    const { header, cursor, data } = observation
+    if (header?.id !== id || !Number.isSafeInteger(cursor) || cursor < -1) throw new Error('宿主返回了无效的来源会话快照')
+    const events = await data.readEvents(0, cursor + 1)
+    if (!Array.isArray(events) || events.length !== cursor + 1) throw new Error('来源会话记录不完整，请重新输入 /handoff')
+    if (!withMessages) return { id, header, events }
+    const surface = await query.readSurface(id)
+    if (surface.session?.id !== id || surface.capturedThroughSeq !== (cursor === -1 ? null : cursor)) {
+      throw new Error('来源会话在读取时发生变化，请重新输入 /handoff')
+    }
+    return { id, header, events, messages: surface.events.map(surfaceMessage).filter(Boolean) }
+  } finally {
+    observation[Symbol.dispose]()
+  }
+}
+
 export class DshPicker {
   constructor(ctx, { directory, rename = () => {} }) {
     this.ctx = ctx
@@ -40,15 +80,32 @@ export class DshPicker {
     this.rename = rename
   }
 
-  services() {
+  sessionQuery() {
     const query = this.ctx.get?.('sessionQuery') ?? this.ctx.sessionQuery
+    const canRead = typeof query?.inspectSession === 'function' ||
+      (typeof query?.observeSession === 'function' && typeof query?.readSurface === 'function')
+    if (typeof query?.listSessions !== 'function' || !canRead) throw new Error('宿主未提供完整的只读聊天查询接口，不能列出所有聊天；原有 /handoff recover 仍可使用。')
+    return query
+  }
+
+  archivedIds() {
     const registry = this.ctx.get?.('workspaceRegistry') ?? this.ctx.workspaceRegistry
-    if (typeof query?.listSessions !== 'function' || typeof query?.inspectSession !== 'function') throw new Error('宿主未提供完整的只读聊天查询接口，不能列出所有聊天；原有 /handoff recover 仍可使用。')
-    if (!Array.isArray(registry?.archivedSessionIds)) throw new Error('宿主未提供归档状态，无法可靠列出未归档聊天。')
-    return { query, registry }
+    const ids = registry?.archivedSessionIds
+    if (!Array.isArray(ids)) throw new Error('宿主未提供归档状态，无法可靠列出未归档聊天。')
+    return ids
+  }
+
+  requireActive(id) {
+    if (this.archivedIds().includes(id)) throw new Error('所选来源已经归档，请重新输入 /handoff')
   }
 
   file(kind, key, suffix = 'json') { return path.join(this.directory, kind, `${digest(key)}.${suffix}`) }
+
+  receivingAgent(targetId, target) {
+    const agent = this.ctx.agents?.get?.(targetId)
+    if (target.id !== targetId || agent?.session !== target || typeof agent.followup !== 'function') throw new Error('当前聊天的接续接口不可用')
+    return agent
+  }
 
   async locked(key, operation) {
     const file = this.file('locks', key), token = randomUUID(), deadline = Date.now() + 1500
@@ -66,28 +123,25 @@ export class DshPicker {
   }
 
   async catalog() {
-    const { query, registry } = this.services()
-    const archived = new Set(registry.archivedSessionIds)
+    const query = this.sessionQuery()
     const records = await query.listSessions()
     if (!Array.isArray(records)) throw new Error('宿主聊天列表格式无效')
+    const archived = new Set(this.archivedIds())
     const result = [], seen = new Set()
     for (const record of records) {
       const id = identity(record?.header?.id)
       if (archived.has(id)) continue
       if (seen.has(id)) throw new Error('宿主返回了重复会话 ID，无法固定编号')
       seen.add(id)
-      const metadata = await query.inspectSession(id, session => {
-        const events = session.snapshotEvents()
-        const titleEvent = events.findLast(event => event.type === 'session/title')
-        const firstUser = events.find(event => event.type === 'user/message')
-        const title = titleEvent?.data?.title ?? textOf(firstUser?.data?.message?.content ?? firstUser?.data?.content)
-        return { id: session.id, title: shorten(scrub(title || session.id).replace(/\s+/g, ' ').trim(), 160), cwd: session.header?.cwd ?? '', updatedAt: timestamp(events.at(-1)?.time ?? session.header?.createdAt) }
-      })
-      if (metadata.id !== id) throw new Error('宿主查询返回了不同的来源会话')
-      result.push(metadata)
+      const history = await readHistory(query, id)
+      if (history.id !== id) throw new Error('宿主查询返回了不同的来源会话')
+      const { header, events } = history
+      const title = events.findLast(event => event.type === 'session/title')?.data?.title || firstUserText(events)
+      result.push({ id, title: shorten(scrub(title || id).replace(/\s+/g, ' ').trim(), 160), cwd: header?.cwd ?? '', updatedAt: timestamp(events.at(-1)?.time ?? header?.createdAt) })
     }
     // Re-check the archive set after cold reads, which may span an archive edit.
-    return result.filter(entry => !registry.archivedSessionIds.includes(entry.id))
+    const currentArchives = new Set(this.archivedIds())
+    return result.filter(entry => !currentArchives.has(entry.id))
       .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
       .map((entry, index) => ({ ...entry, updatedAt: new Date(entry.updatedAt).toISOString(), number: index + 1 }))
   }
@@ -142,24 +196,33 @@ export class DshPicker {
         const receipt = read(receiptFile)
         if (receipt.targetSessionId !== targetId || receipt.sourceSessionId !== entry.id || !UUID.test(receipt.recordId ?? '') || !['prepared', 'accepted', 'uncertain'].includes(receipt.outcome)) throw new Error('交接回执已损坏，请检查后继续')
         const { prompt, ...view } = receipt
-        return { ok: true, status: 'already-selected', ...view, text: '这条来源已交给当前聊天，不重复注入。' }
+        const text = {
+          accepted: '这条来源已交给当前聊天，不重复注入。',
+          prepared: '这条来源的摘要已准备好。请核对当前聊天记录，不重复注入。',
+          uncertain: '当前聊天接收结果不明。请核对聊天记录和已保存的摘要，不重复注入。',
+        }[receipt.outcome]
+        return { ok: true, status: 'already-selected', ...view, text }
       }
-      const { query, registry } = this.services()
-      if (registry.archivedSessionIds.includes(entry.id)) throw new Error('所选来源已经归档，请重新输入 /handoff')
+      const query = this.sessionQuery()
+      this.requireActive(entry.id)
       const records = await query.listSessions()
-      if (!records.some(record => record.header?.id === entry.id)) throw new Error('所选来源已不存在，不会改选其他聊天')
-      const extracted = await query.inspectSession(entry.id, session => {
-        const buffer = new RecoveryText(), events = session.snapshotEvents()
-        const first = events.find(event => event.type === 'user/message')
-        if (first) buffer.add('user', textOf(first.data?.message?.content ?? first.data?.content))
-        for (const event of events) if (event.type === 'compaction/summary') buffer.add('user', textOf(event.data?.summary), true)
-        for (const message of session.deriveMessages()) {
-          if (['user', 'assistant', 'tool'].includes(message.role)) buffer.add(message.role, textOf(message.content), message.isCompactSummary === true)
-        }
-        return { id: session.id, cwd: session.header?.cwd ?? '', summary: buffer.summary({ platform: 'DeepSeek Harness', sessionId: session.id, cwd: session.header?.cwd ?? '未记录；接手前核对' }), hasGoal: Boolean(buffer.first || buffer.compact) }
-      })
-      if (extracted.id !== entry.id || !extracted.hasGoal) throw new Error('所选来源没有可验证的用户目标，未发送接手提示')
-      if (registry.archivedSessionIds.includes(entry.id)) throw new Error('所选来源已经归档，请重新列出')
+      this.requireActive(entry.id)
+      if (!Array.isArray(records)) throw new Error('宿主聊天列表格式无效')
+      const matches = records.filter(record => record?.header?.id === entry.id)
+      if (!matches.length) throw new Error('所选来源已不存在，不会改选其他聊天')
+      if (matches.length > 1) throw new Error('所选来源存在重复会话 ID，无法确定要交接的聊天')
+      const { id, header, events, messages } = await readHistory(query, entry.id, { withMessages: true })
+      this.requireActive(entry.id)
+      const buffer = new RecoveryText()
+      buffer.add('user', firstUserText(events))
+      for (const event of events) if (event.type === 'compaction/summary') buffer.add('user', textOf(event.data?.summary), true)
+      for (const message of messages) {
+        if (message.role === 'user' && message.source && message.source.kind !== 'user' && !message.isCompactSummary) continue
+        if (['user', 'assistant', 'tool'].includes(message.role)) buffer.add(message.role, textOf(message.content), message.isCompactSummary === true)
+      }
+      if (id !== entry.id || !(buffer.first || buffer.compact)) throw new Error('所选来源没有可验证的用户目标，未发送接手提示')
+      const extracted = { cwd: header?.cwd ?? '', summary: buffer.summary({ platform: 'DeepSeek Harness', sessionId: id, cwd: header?.cwd ?? '未记录；接手前核对' }) }
+      if (deliver) this.receivingAgent(targetId, target)
       const recordId = randomUUID(), title = handoffTitle({ requestId: recordId })
       const summaryPath = this.file('summaries', recordId, 'md'), promptPath = this.file('prompts', recordId, 'md')
       const prompt = [title, '', `当前聊天标题仅使用 ${title}。`, `来源聊天：${entry.id}`, `接续目标：当前聊天 ${targetId}`, `原工作目录：${extracted.cwd || '未记录；接手前核对'}`, `交接文档：${summaryPath}`, '',
@@ -171,19 +234,20 @@ export class DshPicker {
       write(summaryPath, extracted.summary, true)
       write(promptPath, prompt, true)
       let receipt = { version: 1, recordId, sourceSessionId: entry.id, targetSessionId: targetId, snapshotId: snapshot.snapshotId, selection: entry.number, title, summaryPath, promptPath, outcome: 'prepared', createdAt: new Date().toISOString() }
-      write(receiptFile, receipt, true)
       await this.rename(target, { requestId: recordId })
+      this.requireActive(entry.id)
+      const agent = deliver ? this.receivingAgent(targetId, target) : null
+      write(receiptFile, receipt, true)
       if (deliver) {
         try {
-          const agent = this.ctx.agents.get(targetId)
-          if (!agent || agent.session !== target || typeof agent.followup !== 'function') throw new Error('当前聊天的接续接口不可用')
           await agent.followup({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: prompt }], source: { kind: 'user' } })
           receipt = { ...receipt, outcome: 'accepted', updatedAt: new Date().toISOString() }
           write(receiptFile, receipt)
           return { ok: true, status: 'accepted', ...receipt, text: `已将第 ${entry.number} 个来源的摘要提交到当前聊天继续。` }
         } catch (error) {
-          write(receiptFile, { ...receipt, outcome: 'uncertain', error: String(error.message), updatedAt: new Date().toISOString() })
-          throw new Error(`当前聊天接收结果不明，已保留摘要与防重回执：${error.message}`)
+          const detail = shorten(scrub(error?.message ?? error ?? '宿主未确认接收'), 1000)
+          write(receiptFile, { ...receipt, outcome: 'uncertain', error: detail, updatedAt: new Date().toISOString() })
+          throw new Error(`当前聊天接收结果不明，已保留摘要与防重回执：${detail}`)
         }
       }
       // A model tool receives its prompt as the tool result. Sending another

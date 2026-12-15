@@ -46,8 +46,9 @@ export function register(on) {
       const selection = String(event.args ?? '').trim()
       if (selection === 'panel') return await openPanel($)
       if (selection && !/^[1-9]\d{0,5}$/.test(selection)) return display('输入 /handoff 查看未归档聊天，再用 /handoff 序号 继续所选聊天，例如 /handoff 3。使用 /handoff panel 打开本地恢复面板。')
-      const target = await $.session.id()
-      if (!UUID.test(target)) return display('无法确认当前接手聊天 ID；未读取来源或发送接手提示。请新建本地 Claude 聊天后重试。')
+      const sessionId = await $.session.id()
+      if (typeof sessionId !== 'string' || !UUID.test(sessionId)) return display('无法确认当前接手聊天 ID；未读取来源或发送接手提示。请新建本地 Claude 聊天后重试。')
+      const target = sessionId.toLowerCase()
       if (!selection) {
         const listed = await picker($, ['list', '--target-session', target])
         if (typeof listed.text !== 'string' || !UUID.test(listed.snapshotId)) throw new Error('本地选择器未返回有效列表快照。')
@@ -56,7 +57,7 @@ export function register(on) {
       }
       const chosen = await picker($, ['choose', '--target-session', target, '--selection', selection])
       if (chosen.status === 'already-selected') return display('这个来源已经选择或尝试接手；为避免重复，本次没有再次发送。请查看当前聊天已有接手记录。')
-      if (chosen.status !== 'prepared' || !UUID.test(chosen.recordId) || chosen.targetSessionId !== target || !UUID.test(chosen.sourceSessionId) || chosen.sourceSessionId === target || typeof chosen.prompt !== 'string' || !chosen.prompt.trim()) throw new Error('本地选择器返回的来源或接手记录无效；未发送接手提示。')
+      if (chosen.status !== 'prepared' || !UUID.test(chosen.recordId) || chosen.targetSessionId !== target || !UUID.test(chosen.sourceSessionId) || chosen.sourceSessionId.toLowerCase() === target || typeof chosen.prompt !== 'string' || !chosen.prompt.trim()) throw new Error('本地选择器返回的来源或接手记录无效；未发送接手提示。')
       let accepted = false, keepContext = false, submitError = null, markError = null
       try {
         const submitted = await $.prompt.submit({ text: chosen.prompt, consent: `用户输入 /handoff ${selection}，要求在当前新聊天继续所选来源。` })

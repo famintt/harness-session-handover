@@ -130,11 +130,7 @@ export class ClaudePicker {
         this.checkReceipt(receipt, target, sourceId)
         return { status: 'already-selected', recordId: receipt.recordId, sourceSessionId: sourceId, targetSessionId: target, title: receipt.title, summaryPath: receipt.summaryPath, outcome: receipt.outcome }
       }
-      // The stable numbering comes from disk; this refresh only verifies that
-      // the chosen identity is still available and has not been archived.
-      const current = await createClaudeChatSnapshot(this.historyOptions)
-      if (!current.entries.some(item => item.id.toLowerCase() === sourceId)) throw new Error('The selected source is missing or archived; choose again from /handoff')
-      const source = await readClaudeChat({ sessionId: sourceId, claudeHome: this.claudeHome })
+      const source = await readClaudeChat({ ...this.historyOptions, sessionId: sourceId, activeOnly: true })
       const record = await prepareDesktop(this.store, { sourceSessionId: sourceId, cwd: source.cwd, summary: source.summary })
       const prompt = [
         record.title, '',

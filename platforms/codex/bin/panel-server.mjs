@@ -10,7 +10,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const RESOURCE_URI = 'ui://session-handoff/panel.html'
 const SUPPORTED_PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const string = { type: 'string', minLength: 1, maxLength: 256 }
-const sourceProperties = { sourceThreadId: string }
+const sourceProperties = { sourceThreadId: string, activeOnly: { type: 'boolean' } }
 const schema = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
 const appMeta = { ui: { resourceUri: RESOURCE_URI, visibility: ['app'] } }
 const actions = [
@@ -52,7 +52,7 @@ export function createRpcHandler({ service = createPanelService({ codexHome: pro
     let result
     try {
       if (!params || typeof params !== 'object' || Array.isArray(params)) throw Object.assign(new Error('Invalid params'), { code: -32602 })
-      if (method === 'initialize') result = { protocolVersion: SUPPORTED_PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : SUPPORTED_PROTOCOLS[0], capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } }, serverInfo: { name: 'session-handoff-panel', version: '1.5.0' }, instructions: 'The handoff panel operates from local saved history and never asks the source model to summarize.' }
+      if (method === 'initialize') result = { protocolVersion: SUPPORTED_PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : SUPPORTED_PROTOCOLS[0], capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } }, serverInfo: { name: 'session-handoff-panel', version: '1.5.1' }, instructions: 'The handoff panel operates from local saved history and never asks the source model to summarize.' }
       else if (method === 'ping') result = {}
       else if (method === 'tools/list') result = { tools: actions }
       else if (method === 'resources/list') result = { resources: [{ uri: RESOURCE_URI, name: 'session-handoff-panel', title: 'Harness session handover', mimeType: 'text/html;profile=mcp-app', description: '从本地记录一键交接到新聊天。' }] }

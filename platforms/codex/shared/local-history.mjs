@@ -2,11 +2,13 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { truncate } from './core.mjs'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const LOG_ID = /(?:^|-)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i
 const LINE_BYTES = 2 * 1024 * 1024
 const SUMMARY_CHARS = 20000
+const UNAVAILABLE = 'Selected source is missing or archived, is a background thread, or has duplicate logs; list again'
 
 function id(value) {
   if (typeof value !== 'string' || !UUID.test(value)) throw new Error('A valid local chat ID is required')
@@ -32,10 +34,17 @@ function scrub(text) {
     .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [已隐藏]')
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g, '[已隐藏私钥]')
 }
+function localTitle(value) {
+  return typeof value === 'string' ? truncate(scrub(value).replace(/[\s\x00-\x1f\x7f]+/g, ' ').trim(), 200) : ''
+}
+function visibleMessage(item) {
+  return item?.type === 'message' && ['user', 'assistant'].includes(item.role) && item.channel !== 'analysis' && item.phase !== 'analysis'
+}
 function messageText(payload) {
   if (typeof payload?.content === 'string') return payload.content
   if (!Array.isArray(payload?.content)) return ''
-  return payload.content.filter(block => ['input_text', 'output_text', 'text'].includes(block?.type) && typeof block.text === 'string').map(block => block.text).join('\n')
+  return payload.content.filter(block => ['input_text', 'output_text', 'text'].includes(block?.type) && typeof block.text === 'string')
+    .filter(block => payload.role !== 'user' || usefulUserText(block.text)).map(block => block.text).join('\n')
 }
 function usefulUserText(text) {
   const trimmed = text.trim()
@@ -75,22 +84,40 @@ async function* jsonLines(file, warning, { start = 0, skipFirst = false } = {}) 
   if (!oversized && !first && pending.length) { const parsed = decode(pending); if (parsed) yield parsed }
 }
 
-async function indexRows(codexHome) {
+async function indexRows(codexHome, selectedId) {
   const file = path.join(codexHome, 'session_index.jsonl')
-  let stat
-  try { stat = await fs.promises.lstat(file) } catch (error) { if (error.code === 'ENOENT') return []; throw error }
-  if (!stat.isFile() || stat.isSymbolicLink()) return []
   const rows = new Map()
+  let stat
+  try { stat = await fs.promises.lstat(file) } catch (error) { if (error.code === 'ENOENT') return rows; throw error }
+  if (!stat.isFile() || stat.isSymbolicLink()) return rows
   for await (const row of jsonLines(file)) {
-    if (!UUID.test(row?.id ?? '')) continue
+    if (typeof row.id !== 'string' || !UUID.test(row.id)) continue
     const key = row.id.toLowerCase()
-    rows.delete(key)
-    rows.set(key, { id: key, title: shorten(scrub(typeof row.thread_name === 'string' ? row.thread_name : key), 200), updatedAt: typeof row.updated_at === 'string' ? row.updated_at : null })
+    if (selectedId && key !== selectedId) continue
+    rows.set(key, { title: localTitle(row.thread_name), updatedAt: typeof row.updated_at === 'string' ? row.updated_at : null })
   }
-  return [...rows.values()]
+  return rows
 }
 
-async function databaseRows(root) {
+function isArchivedThread(row) {
+  const flagged = [row.archived, row.isArchived, row.is_archived].some(value => value === true || value === 1 || (typeof value === 'string' && /^(true|1)$/i.test(value.trim())))
+  const timestamp = [row.archivedAt, row.archived_at].some(value => Boolean(value) && value !== '0')
+  const rollout = row.rolloutPath ?? row.rollout_path
+  return flagged || timestamp || row.status === 'archived' || (typeof rollout === 'string' && /(?:^|[\\/])archived_sessions[\\/]/i.test(rollout))
+}
+
+export function excludedFromPicker(row) {
+  if (isArchivedThread(row)) return true
+  const threadSource = row.thread_source ?? row.threadSource
+  if (threadSource === 'subagent' || threadSource === 'guardian_review') return true
+  let source = row.sessionSource ?? row.source
+  if (typeof source === 'string' && source.trimStart().startsWith('{')) {
+    try { source = JSON.parse(source) } catch { return true }
+  }
+  return source === 'exec' || source === 'subagent' || source?.subagent != null
+}
+
+async function databaseRows(root, selectedId, { exclusionsOnly = false } = {}) {
   let entries
   try { entries = await fs.promises.readdir(root, { withFileTypes: true }) } catch (error) { if (error.code === 'ENOENT') return new Map(); throw error }
   const databases = entries.filter(entry => entry.isFile() && !entry.isSymbolicLink() && /^state_\d+\.sqlite$/.test(entry.name)).sort((a, b) => Number(b.name.match(/\d+/)[0]) - Number(a.name.match(/\d+/)[0]))
@@ -101,41 +128,60 @@ async function databaseRows(root) {
     db = new DatabaseSync(path.join(root, databases[0].name), { readOnly: true })
     const columns = new Set(db.prepare('PRAGMA table_info(threads)').all().map(row => row.name))
     if (!['id', 'archived'].every(name => columns.has(name))) throw new Error('Missing thread archive columns')
-    const selected = ['id', 'archived', ...['name', 'title', 'cwd', 'updated_at_ms', 'updated_at'].filter(name => columns.has(name))]
-    return new Map(db.prepare(`SELECT ${selected.join(',')} FROM threads`).all().filter(row => UUID.test(row.id ?? '')).map(row => {
+    const fields = ['archived_at', 'rollout_path', 'source', 'thread_source']
+    if (!exclusionsOnly) fields.push('name', 'title', 'updated_at_ms', 'updated_at')
+    const selected = ['id', 'archived', ...fields.filter(name => columns.has(name))]
+    const query = `SELECT ${selected.join(',')} FROM threads`
+    const rows = selectedId ? db.prepare(`${query} WHERE id = ? COLLATE NOCASE`).all(selectedId) : db.prepare(query).all()
+    const result = new Map()
+    for (const row of rows) {
+      if (typeof row.id !== 'string' || !UUID.test(row.id)) continue
       if (![0, 1].includes(row.archived)) throw new Error('Invalid archive state')
+      const key = row.id.toLowerCase(), excluded = excludedFromPicker(row)
+      if (result.get(key)?.excluded || (exclusionsOnly && !excluded)) continue
       const timestamp = Number.isFinite(row.updated_at_ms) ? row.updated_at_ms : Number.isFinite(row.updated_at) ? row.updated_at * 1000 : null
-      return [row.id.toLowerCase(), { id: row.id.toLowerCase(), archived: row.archived === 1, title: typeof row.name === 'string' && row.name.trim() ? row.name : row.title, cwd: row.cwd, updatedAt: timestamp === null ? null : new Date(timestamp).toISOString() }]
-    }))
+      result.set(key, { excluded, title: localTitle(row.name) || localTitle(row.title), updatedAt: timestamp === null ? null : new Date(timestamp).toISOString() })
+    }
+    return result
   } catch (error) { throw new Error('Cannot confirm local Codex archive state from its database; no chats were selected', { cause: error }) }
   finally { db?.close() }
+}
+
+export async function localExcludedIds(codexHome, selectedId) {
+  const root = home(codexHome)
+  const { archived } = await localLogMembership(root, selectedId, { archiveOnly: true })
+  const database = await databaseRows(root, selectedId, { exclusionsOnly: true })
+  return new Set([...archived.keys(), ...database.keys()])
 }
 
 export async function listLocalChats({ codexHome, limit } = {}) {
   if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200)) throw new Error('limit must be an integer from 1 to 200')
   const root = home(codexHome)
-  const [indexed, database, membership] = await Promise.all([indexRows(root), databaseRows(root), localLogMembership(root)])
-  const names = new Map(indexed.map(row => [row.id, row])), rows = []
+  const [names, database, membership] = await Promise.all([indexRows(root), databaseRows(root), localLogMembership(root)])
+  const rows = []
   const { active, archived } = membership
   // The name index retains archived/deleted IDs. Only list chats backed by an
   // active verified local log. Native database archives also exclude stale
   // files, and logs missing from the name index must still be discoverable.
   for (const [threadId, files] of active) {
-    if (archived.has(threadId) || database.get(threadId)?.archived || files.length !== 1) continue
+    if (archived.has(threadId) || database.get(threadId)?.excluded || files.length !== 1) continue
     try {
       const file = files[0], metadata = await verifyLog(file, threadId), named = names.get(threadId), stored = database.get(threadId)
-      rows.push({ id: threadId, title: shorten(scrub(stored?.title || named?.title || threadId), 200), cwd: metadata.cwd, updatedAt: stored?.updatedAt || named?.updatedAt || (await fs.promises.stat(file)).mtime.toISOString() })
+      rows.push({ id: threadId, title: stored?.title || named?.title || threadId, cwd: metadata.cwd, updatedAt: stored?.updatedAt || named?.updatedAt || (await fs.promises.stat(file)).mtime.toISOString() })
     } catch { /* Unreadable, foreign or ambiguous logs never become choices. */ }
   }
-  const sorted = rows.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '') || a.id.localeCompare(b.id))
+  if (!rows.length) return []
+  const excluded = await localExcludedIds(root)
+  const sorted = rows.filter(row => !excluded.has(row.id)).sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '') || a.id.localeCompare(b.id))
   return limit === undefined ? sorted : sorted.slice(0, limit)
 }
 
-async function localLogMembership(codexHome) {
+async function localLogMembership(codexHome, selectedId, { archiveOnly = false } = {}) {
   const active = new Map()
-  const archived = new Set()
+  const archived = new Map()
   let entries = 0
   for (const [name, ids] of [['sessions', active], ['archived_sessions', archived]]) {
+    if (archiveOnly && name === 'sessions') continue
     const top = path.join(codexHome, name)
     try {
       const stat = await fs.promises.lstat(top)
@@ -154,10 +200,9 @@ async function localLogMembership(codexHome) {
         else if (entry.isFile()) {
           const match = LOG_ID.exec(entry.name)
           const threadId = match?.[1].toLowerCase()
-          if (threadId) {
-            if (name === 'sessions') active.set(threadId, [...(active.get(threadId) ?? []), path.join(directory, entry.name)])
-            else ids.add(threadId)
-          }
+          if (!threadId || (selectedId && threadId !== selectedId)) continue
+          if (!ids.has(threadId)) ids.set(threadId, [])
+          ids.get(threadId).push(path.join(directory, entry.name))
         }
       }
     }
@@ -165,46 +210,45 @@ async function localLogMembership(codexHome) {
   return { active, archived }
 }
 
-async function candidates(codexHome, threadId) {
-  const matches = []
+async function resolveLog(codexHome, threadId, activeOnly) {
+  const [{ active, archived }, database] = await Promise.all([localLogMembership(codexHome, threadId), databaseRows(codexHome, threadId)])
+  const stored = database.get(threadId)
+  if (activeOnly && (active.get(threadId)?.length !== 1 || archived.has(threadId) || stored?.excluded)) throw new Error(UNAVAILABLE)
+  const files = [...(active.get(threadId) ?? []), ...(archived.get(threadId) ?? [])]
+  if (!files.length) throw new Error('No local log was found for the selected chat; cloud/remote chats need their own execution host')
   const root = await fs.promises.realpath(codexHome)
-  let entries = 0
-  for (const name of ['sessions', 'archived_sessions']) {
-    const top = path.join(codexHome, name)
-    try { if ((await fs.promises.lstat(top)).isSymbolicLink()) continue }
-    catch (error) { if (error.code === 'ENOENT') continue; throw error }
-    const queue = [top]
-    while (queue.length) {
-      const directory = queue.pop()
-      const reader = await fs.promises.opendir(directory)
-      for await (const entry of reader) {
-        if (++entries > 250000) throw new Error('Too many local session entries; choose a narrower Codex home')
-        if (entry.isSymbolicLink()) continue
-        const file = path.join(directory, entry.name)
-        if (entry.isDirectory()) queue.push(file)
-        else if (entry.isFile() && (entry.name.toLowerCase() === `${threadId}.jsonl` || entry.name.toLowerCase().endsWith(`-${threadId}.jsonl`))) {
-          const resolved = await fs.promises.realpath(file)
-          if (!inside(root, resolved)) throw new Error('Session file is outside the Codex data directory')
-          matches.push({ file: resolved, modified: (await fs.promises.stat(resolved)).mtimeMs })
-        }
-      }
-    }
+  let logPath, latest = -Infinity
+  for (const file of files) {
+    const resolved = await fs.promises.realpath(file)
+    if (!inside(root, resolved)) throw new Error('Session file is outside the Codex data directory')
+    const modified = (await fs.promises.stat(resolved)).mtimeMs
+    if (modified > latest) { logPath = resolved; latest = modified }
   }
-  return matches.sort((a, b) => b.modified - a.modified)
+  return { logPath, title: stored?.title }
 }
 
-async function verifyLog(file, threadId) {
-  let inspected = 0
-  for await (const row of jsonLines(file)) {
-    if (++inspected > 64) break
-    if (row.type !== 'session_meta') continue
-    const metadata = row.payload
-    const sourceId = metadata?.id ?? metadata?.session_id
-    if (typeof sourceId !== 'string' || sourceId.toLowerCase() !== threadId) throw new Error('Local session metadata does not match the selected chat')
-    if (typeof metadata.cwd !== 'string' || !(path.isAbsolute(metadata.cwd) || path.win32.isAbsolute(metadata.cwd))) throw new Error('Selected chat has no verified absolute workspace')
-    return metadata
+function verifyMetadata(metadata, threadId) {
+  const sourceId = metadata?.id ?? metadata?.session_id
+  if (typeof sourceId !== 'string' || sourceId.toLowerCase() !== threadId) throw new Error('Local session metadata does not match the selected chat')
+  if (typeof metadata.cwd !== 'string' || !(path.isAbsolute(metadata.cwd) || path.win32.isAbsolute(metadata.cwd))) throw new Error('Selected chat has no verified absolute workspace')
+  return metadata
+}
+
+async function verifyLog(file, threadId, { row: consume, warning, activeOnly = true } = {}) {
+  let inspected = 0, metadata
+  for await (const row of jsonLines(file, warning)) {
+    if (!metadata) {
+      if (++inspected > 64) break
+      if (row.type === 'session_meta') {
+        metadata = verifyMetadata(row.payload, threadId)
+        if (activeOnly && excludedFromPicker(metadata)) throw new Error(UNAVAILABLE)
+        if (!consume) break
+      }
+    }
+    consume?.(row)
   }
-  throw new Error('Selected chat has no verifiable session metadata')
+  if (!metadata) throw new Error('Selected chat has no verifiable session metadata')
+  return metadata
 }
 
 function createRoleBuffer() { return { first: null, recent: [], count: 0 } }
@@ -220,18 +264,23 @@ function formatMessages(messages, max) {
   return shorten(messages.map(item => `${item.timestamp ? `[${item.timestamp}] ` : ''}${item.text}`).join('\n\n'), max)
 }
 
-export async function readLocalChat({ threadId, codexHome } = {}) {
+export async function readLocalChat({ threadId, codexHome, activeOnly = false } = {}) {
   const selectedId = id(threadId)
   const root = home(codexHome)
-  const logs = await candidates(root, selectedId)
-  if (!logs.length) throw new Error('No local log was found for the selected chat; cloud/remote chats need their own execution host')
-  // Never substitute another ID or the most recent unrelated chat when recovery cannot verify this one.
-  const logPath = logs[0].file
-  const metadata = await verifyLog(logPath, selectedId)
-  const stored = (await databaseRows(root)).get(selectedId)
-  const title = shorten(scrub(stored?.title || (await indexRows(root)).find(row => row.id === selectedId)?.title || selectedId), 200)
-  const response = { user: createRoleBuffer(), assistant: createRoleBuffer() }
-  const events = { user: createRoleBuffer(), assistant: createRoleBuffer() }
+  const { logPath, title: storedTitle } = await resolveLog(root, selectedId, activeOnly)
+  const title = storedTitle || (await indexRows(root, selectedId)).get(selectedId)?.title || selectedId
+  const messages = { user: createRoleBuffer(), assistant: createRoleBuffer() }
+  let previous
+  function mergeMessage(role, raw, row) {
+    const text = role === 'user' ? usefulUserText(raw) : raw.trim()
+    if (!text) return
+    if (previous?.role === role && previous.text === text && previous.type !== row.type) {
+      previous = null
+      return
+    }
+    previous = { role, text, type: row.type }
+    addMessage(messages[role], text, row.timestamp)
+  }
   const evidence = []
   const toolNames = new Map()
   const seenTools = new Set()
@@ -242,15 +291,12 @@ export async function readLocalChat({ threadId, codexHome } = {}) {
   let contextPercent = null
   let contextTimestamp = null
   const warnings = []
-  for await (const row of jsonLines(logPath, kind => { if (kind === 'malformed') malformed++; else oversized++ })) {
+  function collect(row) {
     const value = row.payload ?? {}
+    if (row.type === 'turn_context' || row.type === 'compacted' || (row.type === 'event_msg' && ['task_started', 'task_complete', 'turn_aborted'].includes(value.type))) previous = null
     if (row.type === 'response_item') {
-      if (value.type === 'message' && ['user', 'assistant'].includes(value.role)) {
-        // Reasoning messages are never copied. Only ordinary user/assistant text is eligible.
-        if (value.channel === 'analysis' || value.phase === 'analysis') continue
-        const raw = messageText(value)
-        const text = value.role === 'user' ? usefulUserText(raw) : raw
-        addMessage(response[value.role], text, row.timestamp)
+      if (visibleMessage(value)) {
+        mergeMessage(value.role, messageText(value), row)
       } else if (['function_call', 'custom_tool_call', 'web_search_call', 'local_shell_call'].includes(value.type)) {
         const key = value.call_id ?? value.id
         if (!key || !seenTools.has(key)) toolCalls++
@@ -265,8 +311,9 @@ export async function readLocalChat({ threadId, codexHome } = {}) {
         if (output.trim()) pushBounded(evidence, `${toolNames.get(value.call_id) ?? '工具结果'}: ${shorten(scrub(output), 700)}`, 5)
       }
     } else if (row.type === 'event_msg') {
-      if (value.type === 'user_message' && typeof value.message === 'string') addMessage(events.user, usefulUserText(value.message), row.timestamp)
-      if (value.type === 'agent_message' && typeof value.message === 'string') addMessage(events.assistant, value.message, row.timestamp)
+      if (value.channel === 'analysis' || value.phase === 'analysis') return
+      if (value.type === 'user_message' && typeof value.message === 'string') mergeMessage('user', value.message, row)
+      if (value.type === 'agent_message' && typeof value.message === 'string') mergeMessage('assistant', value.message, row)
       if (value.type === 'token_count') {
         const input = value.info?.last_token_usage?.input_tokens
         const window = value.info?.model_context_window
@@ -277,12 +324,13 @@ export async function readLocalChat({ threadId, codexHome } = {}) {
       }
     } else if (row.type === 'compacted') {
       let text = typeof value.message === 'string' ? value.message : typeof value.summary === 'string' ? value.summary : ''
-      if (!text && Array.isArray(value.replacement_history)) text = value.replacement_history.filter(item => item.type === 'message' && ['user', 'assistant'].includes(item.role) && item.channel !== 'analysis').map(messageText).filter(Boolean).slice(-3).join('\n\n')
+      if (!text && Array.isArray(value.replacement_history)) text = value.replacement_history.filter(visibleMessage).map(messageText).filter(Boolean).slice(-3).join('\n\n')
       if (text) compact = shorten(scrub(text), 2600)
     }
   }
-  const users = response.user.count ? response.user : events.user
-  const assistants = response.assistant.count ? response.assistant : events.assistant
+  const metadata = await verifyLog(logPath, selectedId, { activeOnly, row: collect, warning(kind) { if (kind === 'malformed') malformed++; else oversized++ } })
+  if (activeOnly && (await resolveLog(root, selectedId, true)).logPath !== logPath) throw new Error(UNAVAILABLE)
+  const { user: users, assistant: assistants } = messages
   if (malformed) warnings.push(`忽略 ${malformed} 条不完整或损坏的日志行，可能包含正在写入的最后一行。`)
   if (oversized) warnings.push(`忽略 ${oversized} 条超过 2 MiB 的日志行；完整内容仍在原日志中。`)
   if (!users.count) warnings.push('本地日志未找到可用的用户消息，请在新聊天补充原任务目标。')

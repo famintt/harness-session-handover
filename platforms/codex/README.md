@@ -1,6 +1,6 @@
 # Harness session handover for Codex
 
-在当前新聊天选择一个旧聊天，读取已保存的历史后接着做。版本 **1.5.0**，MIT 许可证，Node.js **^22.19.0 或 >=24.0.0**；无需安装 npm 依赖。
+在当前新聊天选择一个旧聊天，读取已保存的历史后接着做。版本 **1.5.1**，MIT 许可证，Node.js **^22.19.0 或 >=24.0.0**。无需安装 npm 依赖。
 
 - **默认入口**：先开一个新聊天，输入 `$handoff` 或选择 `handoff` 技能。助手列出全部未归档聊天并编号；回复“继续第 3 个”或 `$handoff 3`，就在当前聊天继续。
 - **旧模型已卡住**：同样在新聊天选择来源；读取的是已保存历史，不请求旧模型回应。桌面优先使用原生聊天列表和历史工具，CLI 使用本地日志。
@@ -13,10 +13,10 @@
 
 ### 从 GitHub 安装
 
-使用支持 `codex plugin` 子命令的 Codex CLI。命令已按 `codex-cli 0.174.0-alpha.17` 的帮助和隔离本地安装流程核对：
+支持 `codex plugin` 子命令的 Codex CLI 可直接安装 `v1.5.1`。命令语法已按 `codex-cli 0.174.0-alpha.17` 的帮助和隔离本地安装流程核对。离线安装见下一节。
 
 ```sh
-codex plugin marketplace add famintt/harness-session-handover --ref v1.5.0
+codex plugin marketplace add famintt/harness-session-handover --ref v1.5.1
 codex plugin add harness-session-handover@harness-session-handover
 codex plugin list --marketplace harness-session-handover
 ```
@@ -25,7 +25,7 @@ codex plugin list --marketplace harness-session-handover
 
 ### 从 Release ZIP 安装
 
-从 [v1.5.0 Release](https://github.com/famintt/harness-session-handover/releases/tag/v1.5.0) 下载 `harness-session-handover-codex-1.5.0.zip`，解压到固定目录。找到同时包含 `plugin.json`、`mcp.json`、`skills/` 和 `.agents/` 的 `harness-session-handover` 目录，用实际绝对路径替换下面的示例：
+从 [GitHub Release](https://github.com/famintt/harness-session-handover/releases/tag/v1.5.1) 下载 `harness-session-handover-codex-1.5.1.zip`，解压到固定目录。找到同时包含 `plugin.json`、`mcp.json`、`skills/` 和 `.agents/` 的 `harness-session-handover` 目录，用实际绝对路径替换下面示例中的路径。
 
 ```sh
 codex plugin marketplace add "C:/plugins/harness-session-handover"
@@ -48,7 +48,7 @@ codex plugin add harness-session-handover@harness-session-handover
 
 ### 更新当前名称的安装
 
-结束正在运行的交接后再更新。固定到 `v1.5.0` 的 Git 市场不会因为刷新而自动切换到另一个 Release。升级到其他版本时，先在 Releases 中确认目标标签，然后重新配置来源；把下面的 `TARGET_TAG` 替换为那个实际标签：
+结束正在运行的交接后再更新。固定到某个版本标签的 Git 市场不会因为刷新而自动切换到另一个 Release。升级时，先在 Releases 中确认目标标签，然后重新配置来源，将下面的 `TARGET_TAG` 替换为实际标签。
 
 ```sh
 codex plugin remove harness-session-handover@harness-session-handover
@@ -90,7 +90,11 @@ $handoff
 | `只保存进度，不开新聊天` | 只保存文档 |
 | `继续上次交接` | 查看当前项目的回执；已有目标则打开它，尚未启动才创建 |
 
-桌面列表读取所有分页，并保留各来源的执行主机；历史读取继续遍历旧聊天的轮次和条目分页。CLI 列出全部可验证活动日志，包含未写入名称索引的记录，并同时排除本地数据库归档和归档目录。没有读取某个主机或某页时会明确说明，不把部分结果称作全部。
+桌面端只查询各主机的未归档历史。插件按主机和聊天 ID 核对所有分页，本机还会核对 Codex 数据库和 `archived_sessions` 下的所有层级。同一聊天只要有一条记录标为归档，就会在编号前排除。无法核对的主机或分页会明确提示。
+
+编号列表和面板只显示主聊天。子代理、后台审查和 `exec` 执行记录即使仍有活动日志也不会列出。CLI 还会核对日志头，未写入名称索引的正常聊天仍可列出。名称索引仅用于补充标题和时间。
+
+列表生成后才归档的聊天无法通过旧编号或面板下拉选项交接，其他编号保持不变。取消归档后，重新运行 `$handoff` 即可刷新列表。
 
 当前聊天默认目录可能与原目录不同。接手提示会明确原工作目录并要求在那里继续，不复制项目文件到新目录。选中远程来源不会自动切换当前执行主机；原目录无法访问时会说明所需主机或目录权限。选择流程保持当前模型、权限和聊天不变。
 

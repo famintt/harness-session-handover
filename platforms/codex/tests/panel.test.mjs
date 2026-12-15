@@ -53,8 +53,28 @@ test('global entrypoint requires explicit source and forwards its global scope',
   assert.deepEqual(calls.find(call=>call.params?.name==='session_handoff_status').params.arguments,{globalView:true});
   assert.equal(controller.canLaunch(),false);
   await controller.refresh(source.id);await controller.save('继续');
-  assert.deepEqual(calls.find(call=>call.params?.name==='session_handoff_prepare').params.arguments,{globalView:true,sourceThreadId:source.id,note:'继续'});
+  assert.deepEqual(calls.findLast(call=>call.params?.name==='session_handoff_status').params.arguments,{globalView:true,sourceThreadId:source.id,activeOnly:true});
+  assert.deepEqual(calls.find(call=>call.params?.name==='session_handoff_prepare').params.arguments,{globalView:true,sourceThreadId:source.id,activeOnly:true,note:'继续'});
   assert.equal(controller.source.id,source.id);
+});
+test('failed refresh removes stale choices, selection and saved paths',async()=>{
+  let fail=false;
+  const {controller}=setup({session_handoff_status:args=>{
+    if(fail)throw new Error('unavailable');
+    return {source:args.sourceThreadId ? source : null,chats:[source],latest:args.sourceThreadId ? record : null};
+  }});
+  await controller.initialize();await controller.refresh(source.id);
+  assert.equal(controller.canSave(),true);assert.equal(controller.latest.id,record.id);
+  fail=true;await controller.refresh();
+  assert.deepEqual(controller.chats,[]);assert.equal(controller.selection,'');assert.equal(controller.latest,null);
+  assert.equal(controller.canSave(),false);assert.equal(controller.canLaunch(),false);
+});
+test('a vanished selection is cleared while other fresh choices remain available',async()=>{
+  const other={...source,id:'other'};
+  const {controller}=setup({session_handoff_status:args=>({source:null,chats:args.sourceThreadId ? [other] : [source,other]})});
+  await controller.initialize();await controller.refresh(source.id);
+  assert.equal(controller.selection,'');assert.deepEqual(controller.chats,[other]);
+  assert.equal(controller.canSave(),false);assert.equal(controller.canLaunch(),false);
 });
 test('button prepares fresh local content then claims once and sends only to a new chat',async()=>{
   const {controller,calls}=setup();await controller.initialize();await controller.launch('继续排查');

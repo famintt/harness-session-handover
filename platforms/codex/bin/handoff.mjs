@@ -105,7 +105,7 @@ export function nativeHookContext(platform, input) {
   if (platform === 'claude-code' && typeof input.permission_mode === 'string') prepare.push('--permission-mode', input.permission_mode)
   return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: [
     `[session-handoff] Current ${platform} source session ID: ${input.session_id}.`,
-    ...(platform === 'codex' ? ['The default $handoff skill lists unarchived chats and continues the selected saved history in this current chat. Native create_thread/navigation or the CLI start command applies only when the user explicitly requests another new chat.'] : []),
+    ...(platform === 'codex' ? ['For $handoff, use the installed current-chat-picker.mjs capture or list and show only its filtered text. Continue the selected history in this current chat. Native create_thread/navigation or the CLI start command applies only when the user explicitly requests another new chat.'] : []),
     `To prepare a handoff, first write a complete summary (goal, decisions/reasons, file paths, evidence, unresolved work, next step), then run this command with a real summary path:`,
     'Prepare argument vector (JSON data, not a shell command; pass arguments directly or quote them for the active shell):',
     JSON.stringify(prepare),

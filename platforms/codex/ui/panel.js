@@ -69,10 +69,10 @@
       try {if(this.key()) this.storage?.setItem(this.key(), JSON.stringify({id:record.id,phase:record.phase,summaryPath:record.summaryPath,promptPath:record.promptPath}));} catch {}
     }
     async tool(name, args = {}) {return toolValue(await this.rpc.request('tools/call', {name, arguments:args}));}
-    args() {return {...(this.globalView ? {globalView:true} : {}),...(this.selection ? {sourceThreadId:this.selection} : {})};}
+    args() {return {...(this.globalView ? {globalView:true} : {}),...(this.selection ? {sourceThreadId:this.selection,activeOnly:true} : {})};}
     async initialize() {
       try {
-        const result = await this.rpc.request('ui/initialize', {protocolVersion:'2026-01-26',appInfo:{name:'harness-session-handover',version:'1.5.0'},appCapabilities:{}});
+        const result = await this.rpc.request('ui/initialize', {protocolVersion:'2026-01-26',appInfo:{name:'harness-session-handover',version:'1.5.1'},appCapabilities:{}});
         this.capabilities = result.hostCapabilities || {};
         this.globalView = result.hostContext?.toolInfo?.tool?.name === 'session_handoff_home';
         this.rpc.notify('ui/notifications/initialized');
@@ -91,11 +91,17 @@
         const durable = state.attempt || state.latest;
         if (HELD.has(durable?.phase)) this.held = durable;
         try {const local = JSON.parse(this.storage?.getItem(this.key()) || 'null');if(local && HELD.has(local.phase)) this.held = this.held || local;} catch {}
-        if (!this.source) this.setFeedback('请选择交接来源','当前界面未提供聊天身份。列表仅显示本机未归档的聊天，请选择要恢复的聊天。');
+        if (!this.source && this.selection) {
+          this.selection = '';
+          this.setFeedback('所选聊天已不可用','聊天可能已归档或移除，请重新选择来源。','error');
+        } else if (!this.source) this.setFeedback('请选择交接来源','当前界面未提供聊天身份。列表仅显示本机未归档的聊天，请选择要恢复的聊天。');
         else if (this.held) this.showHeld();
         else if (!supportsLaunch(this.capabilities)) this.setFeedback('当前界面暂不支持直接新开聊天','仍可保存交接文档。新开聊天按钮需要宿主开放新聊天能力。');
         else this.setFeedback('可以交接','点击后会重新读取最新本地记录，保存进度并发到一个新聊天。');
-      } catch(error) {this.source = null;this.setFeedback('读取失败',errorText(error),'error');}
+      } catch(error) {
+        this.source = null;this.chats = [];this.selection = '';this.latest = null;this.held = null;
+        this.setFeedback('读取失败',errorText(error),'error');
+      }
       finally {this.busy = false;this.emit();}
     }
     showHeld() {

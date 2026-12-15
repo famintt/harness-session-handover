@@ -4,25 +4,25 @@
 
 对外名称为 **Harness session handover**；内部兼容包名仍为 `@local/dsh-session-handoff`，保留原命令和状态路径，便于升级。
 
-版本：**1.5.0** · [源码与问题反馈](https://github.com/famintt/harness-session-handover) · MIT
+**1.5.1** · [源码与问题反馈](https://github.com/famintt/harness-session-handover) · MIT
 
 ## 安装或升级
 
-1. 从 [GitHub Releases](https://github.com/famintt/harness-session-handover/releases/latest) 下载 `harness-session-handover-dsh-1.5.0.tgz`。
+1. 从 [GitHub Release](https://github.com/famintt/harness-session-handover/releases/tag/v1.5.1) 下载 `harness-session-handover-dsh-1.5.1.tgz`。
 2. 在 DeepSeek Harness 的**本地插件安装入口**选择这个 TGZ 文件。升级时替换现有插件即可，包名继续使用 `@local/dsh-session-handoff`，便于沿用状态。
-3. 结束正在执行的工作，完全退出并重新打开 DSH，让后台模块与前端按钮同时加载。
+3. 如果此前停用了插件，请在插件管理中重新启用。结束正在执行的工作后，完全退出并重新打开 DSH，让后台模块与前端按钮同时加载。
 4. 打开一条聊天，检查输入区工具栏中是否出现“交接”。
 
 这是 DSH 插件包，顶层目录为 `package/`，不需要解压后手动复制源码。此项目通过 GitHub Release 分发；没有发布到 npm，也没有替你修改宿主的全局模型或认证设置。
 
 | 要求 | 支持范围 |
 | --- | --- |
-| DeepSeek Harness | `>=0.2.2-rc.5 <0.2.3-0` |
+| DeepSeek Harness | `>=0.2.2-rc.5 <0.2.3-0` 或 `0.3.0-rc.2` |
 | Node.js | `^22.19.0 || >=24.0.0` |
 | 数据访问 | 当前 DSH 宿主能够读取来源聊天记录和工作目录 |
 | 依赖 | 运行时无额外第三方 npm 依赖 |
 
-兼容范围沿用原版的 DSH `0.2.2-rc.5` 接口，不代表已验证其他宿主版本。远程宿主或不同用户目录里的聊天，须在能访问其记录的对应环境中使用。
+1.5.1 保留旧版 `inspectSession` 读取方式，并适配 DSH `0.3.0-rc.2` 的 `observeSession` 和 `readSurface` 接口。若在 `0.3.0-rc.2` 仍看到只支持 `0.2.2` 的提示，请检查本地插件包是否已替换，更新后重新启用。远程宿主或不同用户目录里的聊天，须在能访问其记录的对应环境中使用。
 
 卸载时，在 DSH 的插件管理中停用或移除 `@local/dsh-session-handoff`，结束工作后重启宿主。交接状态和摘要可以保留，便于回查或重新安装后识别接手目标；卸载无需删除来源聊天、项目文件或 DSH 历史记录。
 
@@ -121,4 +121,4 @@ npm test
 npm pack --ignore-scripts
 ```
 
-npm 生成的文件名可能带 `local-` 前缀；官方 Release 使用 `harness-session-handover-dsh-1.5.0.tgz`。仓库根目录提供统一构建流程。源代码保留测试，发布安装包仅包含运行所需文件和说明。
+npm 生成的文件名可能带 `local-` 前缀。仓库根目录的统一构建流程生成 `harness-session-handover-dsh-1.5.1.tgz`。源代码保留测试，发布安装包仅包含运行所需文件和说明。

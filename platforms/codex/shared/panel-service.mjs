@@ -16,8 +16,8 @@ function sourceId(value) {
 }
 
 function selectedSource(args, meta, { global = false } = {}) {
-  if (Object.hasOwn(args, 'sourceThreadId')) return sourceId(args.sourceThreadId)
-  if (!global && typeof meta?.threadId === 'string' && meta.threadId) return sourceId(meta.threadId)
+  if (Object.hasOwn(args, 'sourceThreadId')) return { threadId: sourceId(args.sourceThreadId), activeOnly: args.activeOnly === true }
+  if (!global && typeof meta?.threadId === 'string' && meta.threadId) return { threadId: sourceId(meta.threadId), activeOnly: true }
   return null
 }
 
@@ -55,15 +55,18 @@ export function createPanelService({ codexHome, stateDir = defaultDesktopStateDi
   const store = new DesktopStore(stateDir)
 
   async function status(args = {}, meta = {}, { global = false } = {}) {
-    const id = selectedSource(args, meta, { global: global || args.globalView === true })
+    const selection = selectedSource(args, meta, { global: global || args.globalView === true })
     const warnings = []
     let chats = []
     try { chats = await list({ codexHome, limit: 50 }) }
     catch (error) { warnings.push(`无法读取本地聊天列表：${error.message}`) }
     let source = null
-    if (id) {
-      try { source = sourceView(await read({ threadId: id, codexHome })) }
-      catch (error) { warnings.push(`没有读到所选聊天的本地记录：${error.message}`) }
+    if (selection) {
+      try { source = sourceView(await read({ ...selection, codexHome })) }
+      catch (error) {
+        if (selection.activeOnly) chats = chats.filter(chat => chat.id !== selection.threadId.toLowerCase())
+        warnings.push(`没有读到所选聊天的本地记录：${error.message}`)
+      }
     }
     const scanned = readRecords(store)
     warnings.push(...scanned.warnings)
@@ -72,11 +75,11 @@ export function createPanelService({ codexHome, stateDir = defaultDesktopStateDi
   }
 
   async function prepare(args = {}, meta = {}) {
-    const id = selectedSource(args, meta, { global: args.globalView === true })
-    if (!id) throw new Error('请选择要交接的来源聊天。')
+    const selection = selectedSource(args, meta, { global: args.globalView === true })
+    if (!selection) throw new Error('请选择要交接的来源聊天。')
     if (args.note !== undefined && typeof args.note !== 'string') throw new Error('交接备注必须是文本。')
     const note = truncate((args.note ?? '').trim(), 2000)
-    const chat = await read({ threadId: id, codexHome })
+    const chat = await read({ ...selection, codexHome })
     const summary = truncate(chat.summary, 17950) + (note ? `\n\n## 本次交接备注\n${note}\n` : '')
     const record = await prepareDesktop(store, { sourceSessionId: chat.id, cwd: chat.cwd, summary, title: `继续：${truncate(chat.title || '当前任务', 170)}` })
     return { ...record, source: sourceView(chat) }
